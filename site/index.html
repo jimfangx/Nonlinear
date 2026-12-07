@@ -244,7 +244,7 @@
   <div class="wrap">
     <span class="kicker">Release notes</span>
     <h2>What's new.</h2>
-    <p class="sec-lede">The latest releases of the desktop app (macOS, Linux and Windows). Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
+    <p class="sec-lede">The two latest releases of the desktop app (macOS, Linux and Windows); older ones are on the <a href="releases.html">release notes page</a>. Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
     <div class="notes">
 
       <article class="rel">
@@ -302,67 +302,6 @@
             <li>“GitHub authentication required or expired” on some repositories right after the sign-in renewed itself.</li>
             <li>In the desktop app, Reset cloud encryption, Disconnect and Git Graph's checkout did nothing because their confirmation never appeared. They now use an in-app dialog.</li>
             <li>With a background image set, clicking Safe mode opened its review window behind the rest of the app.</li>
-          </ul>
-        </div>
-      </article>
-
-      <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.16</span><span class="rel-date">November 23, 2026</span></div>
-        <div>
-          <h4>New</h4>
-          <ul>
-            <li><b>Add a repository's submodules to a view.</b> When creating or editing a view, one click adds every submodule repository of a selected repository, including nested ones if you like.</li>
-            <li><b>AI chat on the Review tab.</b> Open a chat panel about the whole PR from the toolbar, and pick up any earlier conversation about that PR, whether about specific lines or the whole thing. Conversations are saved on your device.</li>
-          </ul>
-          <h4>Improved</h4>
-          <ul>
-            <li>Turning on AI now covers every repository. Per-repository settings are only for keeping files out of prompts, or <code>*</code> to turn AI off for a repository.</li>
-            <li>Whole-PR summaries leave out files you've excluded from AI.</li>
-          </ul>
-          <h4>Fixed</h4>
-          <ul>
-            <li>AI summaries no longer come back blank when a model spends its whole budget reasoning: Nonlinear retries with more room, or tells you what happened.</li>
-            <li>PRs whose prerequisite is in a repository outside the view, and already merged, are no longer shown as “Blocked by chain”.</li>
-            <li>Repositories added to a view load their PRs right away, and grouping by repository lists the ones with no open PRs.</li>
-            <li>With a background image, the Review tab's code area is evenly tinted instead of patchy, and the space for the selection bar matches the toolbar when no lines are selected.</li>
-          </ul>
-        </div>
-      </article>
-
-      <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.15</span><span class="rel-date">November 23, 2026</span></div>
-        <div>
-          <h4>New</h4>
-          <ul>
-            <li><b>Type any repository.</b> Every place that asks for a repository suggests your starred and recent ones first, and searches GitHub when you type one Nonlinear hasn't seen yet.</li>
-            <li><b>Review progress in the inbox.</b> PRs you've started reviewing show how much you've reviewed, with a ⟳ when new commits arrived since.</li>
-          </ul>
-          <h4>Improved</h4>
-          <ul>
-            <li>In side-by-side review, selecting lines selects whole rows, so marking them reviewed covers deleted and added lines alike. GitHub comments still go on the side you clicked.</li>
-            <li>The Review tab opens on your first starred repository.</li>
-            <li>Recent activity shows when changes happened on GitHub, not when Nonlinear noticed them.</li>
-            <li>macOS asks for Keychain access at most once per launch instead of repeatedly.</li>
-          </ul>
-          <h4>Fixed</h4>
-          <ul>
-            <li>Clicking a suggestion in the Git Graph's repository box now opens it.</li>
-            <li>The sync service URL and GitHub API base fields accept <code>//</code> while you type.</li>
-          </ul>
-        </div>
-      </article>
-
-      <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.14</span><span class="rel-date">November 23, 2026</span></div>
-        <div>
-          <h4>New</h4>
-          <ul>
-            <li><b>Work in organizations that block OAuth apps.</b> Some organizations only allow OAuth apps an owner has approved, so comments and reviews there used to fail even though your account had access. Add a fallback personal access token under Settings → GitHub access, and Nonlinear uses it for just those organizations while keeping your normal sign-in everywhere else.</li>
-          </ul>
-          <h4>Improved</h4>
-          <ul>
-            <li>When an organization blocks the app, the error explains both fixes: ask an owner to approve it, or add a fallback token.</li>
-            <li>Repeat reads in those organizations reuse cached answers, so they barely touch your GitHub rate limit.</li>
           </ul>
         </div>
       </article>

@@ -138,6 +138,8 @@ export interface StagedWrite {
   url?: string;
   payload: Record<string, unknown>;
   createdAt: number;
+  /** set when the text was edited in the safe-mode review */
+  editedAt?: number;
 }
 
 export interface Settings {
@@ -184,6 +186,8 @@ export interface Settings {
   lspServers: LspServer[];
   /** repoKey → absolute local working-tree path (desktop) */
   localRepos: Record<string, string>;
+  /** "Core" repositories (lower-case owner/repo): notify when a PR is opened in one */
+  notifyRepos: string[];
 }
 
 export interface LspServer {
@@ -264,6 +268,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sshHosts: [],
   lspServers: DEFAULT_LSP,
   localRepos: {},
+  notifyRepos: [],
 };
 
 /** Collections and which are synced (user-owned) vs local cache only. */

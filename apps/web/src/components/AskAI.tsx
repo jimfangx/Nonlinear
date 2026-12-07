@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useApp, useSettings, type AIChat } from "../lib/store";
 import { aiAllowedFor, askModel, ASK_SYSTEM, buildAskPrompt, estimate, model } from "../lib/ai";
+import { fileSectionOf, type LoadedDiff } from "../lib/review";
 import { renderMarkdown } from "../lib/markdown";
 import { isDesktop, invoke } from "../lib/platform";
 import { Modal, timeAgo } from "./ui";
@@ -18,6 +19,10 @@ export interface AskTarget {
   label: string;
   selected: string;
   context: string;
+  /** other PR files whose diffs are added to the context */
+  files?: string[];
+  /** a chat about a selection that also includes the whole PR's diff */
+  withPR?: boolean;
 }
 
 const SUGGESTIONS = ["What does this change do?", "Is there a bug or edge case here?", "How could this be simpler?", "What should I test?"];
@@ -35,9 +40,11 @@ export function useChats(prKey: string): AIChat[] {
  * estimated cost before sending. Conversations are saved per PR on this device and
  * can be reopened from the picker.
  */
-export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch }: {
+export function AskAI({ chatId, target, diff, docked, dock, onDock, onClose, onSwitch }: {
   chatId: string;
   target: AskTarget;
+  /** the PR's loaded diff: lets the chat add other files (or the whole PR) to its context */
+  diff?: LoadedDiff | null;
   docked: boolean;
   dock: HTMLElement | null;
   onDock: () => void;
@@ -81,7 +88,21 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
     }
   };
   const allowed = aiAllowedFor(target.repoKey, target.path);
-  const user = useMemo(() => buildAskPrompt({ prTitle: target.prTitle, prUrl: target.prUrl, path: target.path, selected: target.selected, context: target.context, question: question || "…", history }), [target, question, history]);
+  // Extra context: other files of the PR, or (for a selection) the whole PR.
+  const [files, setFiles] = useState<string[]>(target.files ?? []);
+  const [withPR, setWithPR] = useState(!!target.withPR);
+  const prFiles = useMemo(() => (diff?.index.files ?? []).filter((f) => !f.binary && f.path !== target.path), [diff, target.path]);
+  // Files excluded from AI by a per-repository pattern (AI being off altogether is shown once, above the chat).
+  const blocked = useMemo(() => new Set(allowed.ok ? prFiles.filter((f) => !aiAllowedFor(target.repoKey, f.path).ok).map((f) => f.path) : []), [prFiles, target.repoKey, allowed.ok]);
+  const extra = useMemo(() => diff ? files.flatMap((path) => {
+    const f = prFiles.find((x) => x.path === path);
+    return f && !blocked.has(path) ? [{ path, diff: fileSectionOf(diff, f) }] : [];
+  }) : [], [diff, files, prFiles, blocked]);
+  const prDiff = useMemo(() => (withPR && target.path && diff
+    ? diff.index.files.filter((f) => !f.binary && !blocked.has(f.path)).map((f) => fileSectionOf(diff, f)).join("\n")
+    : undefined), [withPR, target.path, diff, blocked]);
+  const contextTarget = { ...target, files, withPR: withPR && !!target.path };
+  const user = useMemo(() => buildAskPrompt({ prTitle: target.prTitle, prUrl: target.prUrl, path: target.path, selected: target.selected, context: target.context, question: question || "…", history, files: extra, wholePR: prDiff }), [target, question, history, extra, prDiff]);
   const m = model(modelId);
   const est = m ? estimate(m, ASK_SYSTEM, user, 900) : null;
   const send = async (q = question) => {
@@ -93,14 +114,14 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
     setQuestion("");
     onDock();
     try {
-      const prompt = buildAskPrompt({ prTitle: target.prTitle, prUrl: target.prUrl, path: target.path, selected: target.selected, context: target.context, question: text, history });
+      const prompt = buildAskPrompt({ prTitle: target.prTitle, prUrl: target.prUrl, path: target.path, selected: target.selected, context: target.context, question: text, history, files: extra, wholePR: prDiff });
       const res = await askModel({ modelId, system: ASK_SYSTEM, user: prompt, maxOut: 900, label: `${target.prKey}:${target.path}:ask` });
       const st = useApp.getState();
       const now = Date.now();
       const turn = { q: text, a: res.text, cost: res.costUsd, model: m.label, at: now };
       const cur = st.aiChats[chatId];
-      st.put("aiChats", chatId, cur ? { ...cur, turns: [...cur.turns, turn], updatedAt: now }
-        : { id: chatId, prKey: target.prKey, title: text.slice(0, 80), target, turns: [turn], createdAt: now, updatedAt: now });
+      st.put("aiChats", chatId, cur ? { ...cur, target: contextTarget, turns: [...cur.turns, turn], updatedAt: now }
+        : { id: chatId, prKey: target.prKey, title: text.slice(0, 80), target: contextTarget, turns: [turn], createdAt: now, updatedAt: now });
     } catch (e) {
       setError((e as Error).message);
       setQuestion((current) => current || text);
@@ -128,7 +149,47 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
       }}><NavIcon name="trash" /></button>}
     </div>
   );
+  const toggleFile = (path: string, on: boolean) => setFiles((list) => (on ? [...new Set([...list, path])] : list.filter((p) => p !== path)));
+  const [fileFilter, setFileFilter] = useState("");
+  const shown = prFiles.filter((f) => !fileFilter || f.path.toLowerCase().includes(fileFilter.toLowerCase()));
+  const contextBar = diff && (
+    <div className="ask-context col" aria-label="Chat context">
+      <div className="row small" style={{ flexWrap: "wrap", gap: 4 }}>
+        <span className="faint">Context:</span>
+        <span className="chip">{wholePR ? (files.length ? "chosen files" : "whole PR") : `${target.path.split("/").pop()} ${target.label}`}</span>
+        {files.map((p) => (
+          <span key={p} className={`chip ${blocked.has(p) ? "warn" : ""}`} title={blocked.has(p) ? `${p}: excluded from AI in Settings` : p}>
+            {p.split("/").pop()}
+            <button type="button" className="chip-x" aria-label={`Remove ${p} from context`} onClick={() => toggleFile(p, false)}>×</button>
+          </span>
+        ))}
+        {!wholePR && <label className="row small" style={{ gap: 4 }} title="Also send the whole PR's changes (up to about 40,000 characters)">
+          <input type="checkbox" checked={withPR} onChange={(e) => setWithPR(e.target.checked)} /> Entire PR
+        </label>}
+      </div>
+      {prFiles.length > 0 && (
+        <details className="small ask-files">
+          <summary>{wholePR ? "Limit to specific files" : "Add files"}{files.length ? ` (${files.length})` : ""}</summary>
+          <div className="row" style={{ gap: 4 }}>
+            <input className="input grow" placeholder="Filter files" aria-label="Filter files to add" value={fileFilter} onChange={(e) => setFileFilter(e.target.value)} />
+            <button type="button" className="btn ghost sm" onClick={() => setFiles([...new Set([...files, ...shown.filter((f) => !blocked.has(f.path)).map((f) => f.path)])])}>Select all</button>
+            <button type="button" className="btn ghost sm" disabled={!files.length} onClick={() => setFiles([])}>Clear</button>
+          </div>
+          <div className="col ask-file-list">
+            {shown.map((f) => (
+              <label key={f.path} className="row small" title={blocked.has(f.path) ? "Excluded from AI in Settings → AI" : f.path}>
+                <input type="checkbox" disabled={blocked.has(f.path)} checked={files.includes(f.path)} onChange={(e) => toggleFile(f.path, e.target.checked)} />
+                <span className="mono ellipsis grow">{f.path}</span>
+                <span className="faint">{blocked.has(f.path) ? "excluded" : `+${f.additions} −${f.deletions}`}</span>
+              </label>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
   const body = <div className="col ask-ai" data-keep-selection>
+      {!docked && contextBar}
       <div ref={transcript} className="col ask-transcript" aria-live="polite">
         {!allowed.ok && <div className="banner warn">{allowed.reason}</div>}
         {isDesktop() && <div className="row">
@@ -142,7 +203,7 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
         {wholePR
           ? <div className="faint small">Asking about the whole PR: the model sees its changes (up to about 40,000 characters, without files excluded in Settings → AI).</div>
           : docked
-            ? <details className="small"><summary>Selected diff</summary><pre className="mono small ask-selection">{target.selected.slice(0, 3000)}</pre></details>
+            ? <details className="small" open={!history.length && !pending}><summary>Selected diff</summary><pre className="mono small ask-selection">{target.selected.slice(0, 3000)}</pre></details>
             : <pre className="mono small ask-selection">{target.selected.slice(0, 3000)}</pre>}
         {history.map((h, i) => (
           <div key={i} className="col" style={{ gap: 4 }}>
@@ -153,7 +214,7 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
         ))}
         {pending && <div className="ask-q"><b>You:</b> {pending}<div className="faint small" role="status">Asking…</div></div>}
         {error && <div className="banner err" role="alert">{error}</div>}
-        {!history.length && !pending && (!docked || wholePR) && (
+        {!history.length && !pending && (
           <div className="row" style={{ flexWrap: "wrap" }}>
             {(wholePR ? PR_SUGGESTIONS : SUGGESTIONS).map((q) => <button key={q} className="btn sm" disabled={busy || !allowed.ok} onClick={() => void send(q)}>{q}</button>)}
           </div>
@@ -184,6 +245,7 @@ export function AskAI({ chatId, target, docked, dock, onDock, onClose, onSwitch 
         <button type="button" className="btn ghost sm" aria-label="Close AI chat" onClick={onClose}><NavIcon name="close" /></button>
       </div>
       {picker}
+      {contextBar}
       {body}
     </aside>, dock,
   ) : null;

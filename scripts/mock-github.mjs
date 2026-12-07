@@ -104,7 +104,7 @@ function pullJson(key) {
   return {
     id: p.number, node_id: `PR_${p.number}`, number: p.number, title: p.title, body: p.body, state: p.state ?? "open", draft: p.draft, user: { login: p.user },
     head: { ref: p.headRef, sha: p.head, repo: { full_name: p.repo } }, base: { ref: p.base, sha: p.baseSha, repo: { full_name: p.repo, private: false } },
-    labels: (p.labels ?? []).map((name) => ({ name })), milestone: p.milestone ?? null, assignees: [], requested_reviewers: p.reviewers.map((login) => ({ login })), requested_teams: [],
+    labels: (p.labels ?? []).map((name) => ({ name })), milestone: p.milestone ?? null, assignees: (p.assignees ?? []).map((login) => ({ login })), requested_reviewers: p.reviewers.map((login) => ({ login })), requested_teams: [],
     merged_at: p.mergedAt ?? null, closed_at: p.mergedAt ?? null, created_at: p.created, updated_at: p.updated, html_url: `https://github.com/${p.repo}/pull/${p.number}`,
     mergeable: true, mergeable_state: "clean", additions: 6, deletions: 2, changed_files: (p.diff.match(/^diff --git/gm) ?? []).length, comments: (comments[key] ?? []).length, review_comments: 0, merge_commit_sha: p.mergeCommit ?? null, _owner: owner,
   };
@@ -147,6 +147,8 @@ const server = http.createServer(async (req, res) => {
     const pr = prs[decodeURIComponent(m[1])];
     pr.head = sha("c0ff11", Math.floor(Math.random() * 9000));
     pr.diff = pr.diff.replace("+    assert(ages.nonEmpty)", "+    assert(ages.nonEmpty, \"no slots\")").replace("index 1111111..2222222", "index 1111111..3333333");
+    // ?addFile=1 also adds a new file to the PR (a push that grows the Files changed list).
+    if (url.searchParams.get("addFile")) pr.diff += `diff --git a/docs/NEW_${pr.head.slice(6, 10)}.md b/docs/NEW_${pr.head.slice(6, 10)}.md\nnew file mode 100644\nindex 0000000..4444444\n--- /dev/null\n+++ b/docs/NEW_${pr.head.slice(6, 10)}.md\n@@ -0,0 +1 @@\n+Added in a later push\n`;
     pr.updated = new Date().toISOString();
     return send(200, { head: pr.head });
   }
@@ -188,6 +190,45 @@ const server = http.createServer(async (req, res) => {
     if (accept.includes("diff")) return send(200, pr.diff, "text/plain");
     return send(200, pullJson(k));
   }
+  // Comment edits (only the author may edit, as for a user without maintainer rights on GitHub).
+  if ((m = /^\/issues\/comments\/(\d+)$/.exec(rest)) && req.method === "PATCH") {
+    const c = Object.entries(comments).filter(([k]) => k.startsWith(key + "#")).flatMap(([, list]) => list).find((x) => String(x.id) === m[1]);
+    if (!c) return send(404, { message: "Not Found" });
+    if (c.user.login !== "maintainer") return send(403, { message: "Must have admin rights to Repository." });
+    c.body = json.body;
+    return send(200, c);
+  }
+  if ((m = /^\/pulls\/comments\/(\d+)$/.exec(rest)) && req.method === "PATCH") {
+    const id = Number(m[1]);
+    const rv = Object.entries(reviews).filter(([k]) => k.startsWith(key + "#")).flatMap(([, list]) => list).find((r) => id >= r.id && id < r.id + (r._comments ?? []).length);
+    if (!rv) return send(404, { message: "Not Found" });
+    if (rv.user.login !== "maintainer") return send(403, { message: "Must have admin rights to Repository." });
+    rv._comments[id - rv.id].body = json.body;
+    return send(200, { id, body: json.body });
+  }
+  if ((m = /^\/issues\/comments\/(\d+)$/.exec(rest)) && req.method === "DELETE") {
+    const entry = Object.entries(comments).filter(([k]) => k.startsWith(key + "#")).find(([, list]) => list.some((x) => String(x.id) === m[1]));
+    if (!entry) return send(404, { message: "Not Found" });
+    const c = entry[1].find((x) => String(x.id) === m[1]);
+    if (c.user.login !== "maintainer") return send(403, { message: "Must have admin rights to Repository." });
+    comments[entry[0]] = entry[1].filter((x) => x !== c);
+    res.writeHead(204, headers); return res.end();
+  }
+  if ((m = /^\/pulls\/comments\/(\d+)$/.exec(rest)) && req.method === "DELETE") {
+    const id = Number(m[1]);
+    const rv = Object.entries(reviews).filter(([k]) => k.startsWith(key + "#")).flatMap(([, list]) => list).find((r) => id >= r.id && id < r.id + (r._comments ?? []).length);
+    if (!rv) return send(404, { message: "Not Found" });
+    if (rv.user.login !== "maintainer") return send(403, { message: "Must have admin rights to Repository." });
+    rv._comments[id - rv.id] = { ...rv._comments[id - rv.id], _deleted: true };
+    res.writeHead(204, headers); return res.end();
+  }
+  if ((m = /^\/pulls\/(\d+)\/reviews\/(\d+)$/.exec(rest)) && req.method === "PUT") {
+    const rv = (reviews[`${key}#${m[1]}`] ?? []).find((r) => String(r.id) === m[2]);
+    if (!rv) return send(404, { message: "Not Found" });
+    if (rv.user.login !== "maintainer") return send(403, { message: "Must have admin rights to Repository." });
+    rv.body = json.body;
+    return send(200, rv);
+  }
   if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(rest))) {
     const k = `${key}#${m[1]}`;
     if (req.method === "POST") {
@@ -198,9 +239,14 @@ const server = http.createServer(async (req, res) => {
     }
     return send(200, reviews[k] ?? []);
   }
-  if ((m = /^\/pulls\/(\d+)\/comments$/.exec(rest))) return send(200, (reviews[`${key}#${m[1]}`] ?? []).flatMap((rv) => (rv._comments ?? []).map((c, i) => ({ id: rv.id + i, user: rv.user, body: c.body, path: c.path, line: c.line, original_line: c.line, side: c.side, commit_id: rv.commit_id, created_at: rv.submitted_at, html_url: "https://github.com/x" }))));
+  if ((m = /^\/pulls\/(\d+)\/comments$/.exec(rest))) return send(200, (reviews[`${key}#${m[1]}`] ?? []).flatMap((rv) => (rv._comments ?? []).flatMap((c, i) => c._deleted ? [] : [{ id: rv.id + i, user: rv.user, body: c.body, path: c.path, line: c.line, original_line: c.line, side: c.side, commit_id: rv.commit_id, created_at: rv.submitted_at, html_url: "https://github.com/x" }])));
   if ((m = /^\/pulls\/(\d+)\/commits$/.exec(rest))) { const pr = prs[`${key}#${m[1]}`]; return send(200, [commitJson(key, { sha: pr?.head ?? "0", parents: [pr?.baseSha ?? ""], date: iso(1), msg: pr?.title ?? "PR commit", author: pr?.user ?? "x" })]); }
-  if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(rest))) return send(201, {});
+  if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(rest))) {
+    const pr = prs[`${key}#${m[1]}`];
+    if (pr && req.method === "POST") pr.reviewers = [...new Set([...pr.reviewers, ...(json.reviewers ?? [])])];
+    if (pr && req.method === "DELETE") pr.reviewers = pr.reviewers.filter((r) => !(json.reviewers ?? []).includes(r));
+    return send(req.method === "POST" ? 201 : 200, {});
+  }
   if ((m = /^\/issues\/(\d+)\/comments$/.exec(rest))) {
     const k = `${key}#${m[1]}`;
     if (req.method === "POST") {
@@ -211,7 +257,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(200, comments[k] ?? []);
   }
-  if ((m = /^\/issues\/(\d+)\/labels$/.exec(rest))) { const pr = prs[`${key}#${m[1]}`]; if (pr) pr.labels = json.labels; return send(200, []); }
+  if ((m = /^\/issues\/(\d+)\/labels$/.exec(rest))) { const pr = prs[`${key}#${m[1]}`]; if (pr) pr.labels = json.labels; return send(200, (json.labels ?? []).map((name) => ({ name }))); }
   if (rest.startsWith("/issues") && !rest.includes("/comments") && !rest.includes("/labels")) {
     const list = (issues[key] ??= key === "ucb-bar/chipyard" ? [issueJson(key, 42, "Rocket tile hangs on reset", "maintainer")] : []);
     if (rest === "/issues" && req.method === "GET") return send(200, [...list, ...Object.keys(prs).filter((k) => k.startsWith(key + "#")).map((k) => ({ ...issueJson(key, prs[k].number, prs[k].title, prs[k].user), pull_request: {} }))]);
@@ -226,9 +272,14 @@ const server = http.createServer(async (req, res) => {
     const issue = list.find((i) => i.number === n);
     if (req.method === "PATCH") {
       if (!authed) return send(401, { message: "Requires authentication" });
-      const ms = json.milestone == null ? null : { number: json.milestone, title: MILESTONES.find((x) => x.number === json.milestone)?.title ?? "?" };
-      if (issue) issue.milestone = ms;
-      if (pr) pr.milestone = ms;
+      if ("milestone" in json) {
+        const ms = json.milestone == null ? null : { number: json.milestone, title: MILESTONES.find((x) => x.number === json.milestone)?.title ?? "?" };
+        if (issue) issue.milestone = ms;
+        if (pr) pr.milestone = ms;
+      }
+      if (json.assignees && pr) pr.assignees = json.assignees;
+      if (json.assignees && issue) issue.assignees = json.assignees.map((login) => ({ login }));
+      if (pr) return send(200, { ...issueJson(key, n, pr.title, pr.user), milestone: pr.milestone ?? null, assignees: (pr.assignees ?? []).map((login) => ({ login })), pull_request: {} });
       return send(200, issue ?? {});
     }
     if (pr) return send(200, { ...issueJson(key, n, pr.title, pr.user), pull_request: {} });

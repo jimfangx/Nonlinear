@@ -100,6 +100,13 @@ describe("session renewal", () => {
     expect((await call("/v1/me", { headers: { authorization: `Bearer ${fresh.session}` } })).status).toBe(200);
     expect((await call("/auth/refresh", { method: "POST", headers: auth })).status).toBe(401);
   });
+  it("refuses to renew a session whose GitHub token was revoked", async () => {
+    const s = await login();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input instanceof Request ? input.url : input).endsWith("/user") ? new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 }) : new Response("{}"));
+    expect((await call("/auth/refresh", { method: "POST", headers: { authorization: `Bearer ${s}` } })).status).toBe(401);
+    expect((await call("/v1/me", { headers: { authorization: `Bearer ${s}` } })).status).toBe(401);
+  });
   it("refuses sessions past the grace period", async () => {
     const old = await login();
     await env.DB.prepare("UPDATE sessions SET expires_at = ?").bind(Date.now() - 365 * 86_400_000).run();

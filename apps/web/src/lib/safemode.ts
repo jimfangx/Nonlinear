@@ -59,6 +59,31 @@ export function takeRunner(id: string): (() => Promise<unknown>) | undefined {
   return r;
 }
 
+/** Kinds whose staged text can be edited before sending. */
+export function editableStaged(item: StagedWrite): boolean {
+  return item.kind === "comment" || item.kind === "edit-comment" || item.kind === "lgtm" || (item.kind === "review" && !!(item.payload as { request?: unknown }).request);
+}
+
+/**
+ * Change the text of a staged comment or review. The send then replays from the edited payload
+ * (the in-memory closure still holds the old text, so it is dropped).
+ */
+export function editStaged(id: string, edit: { body?: string; comments?: string[] }): void {
+  const st = useApp.getState();
+  const item = st.staged[id];
+  if (!item) return;
+  const p = { ...item.payload } as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (edit.body !== undefined) p.body = edit.body;
+  if (item.kind === "review" && p.request) {
+    const comments = (p.request.comments as { body: string }[] | undefined ?? []).map((c, i) => ({ ...c, body: edit.comments?.[i] ?? c.body }));
+    p.request = { ...p.request, body: (edit.body ?? p.request.body) || undefined, comments };
+    p.comments = comments;
+  }
+  runners.delete(id);
+  const described = describe(item.kind, item.prKey, p);
+  st.put("staged", id, { ...item, payload: p, preview: described.preview, editedAt: Date.now() });
+}
+
 export function discardStaged(id: string): void {
   runners.delete(id);
   useApp.getState().remove("staged", id);
@@ -97,11 +122,19 @@ export function describe(kind: IntentionKind, prKey: string | null, p: Record<st
       if (p.labels !== undefined) parts.push(`Labels → ${(p.labels as string[]).join(", ") || "(none)"}`);
       if (p.milestone !== undefined) parts.push(`Milestone → ${p.milestone ?? "(none)"}`);
       if ((p.reviewers as string[] | undefined)?.length) parts.push(`Request reviewers → ${(p.reviewers as string[]).join(", ")}`);
+      if ((p.removeReviewers as string[] | undefined)?.length) parts.push(`Remove review requests → ${(p.removeReviewers as string[]).join(", ")}`);
+      if (p.assignees !== undefined) parts.push(`Assignees → ${(p.assignees as string[]).join(", ") || "(none)"}`);
       if (p.body !== undefined) parts.push(`Description →\n${str(p.body)}`);
       return { title: `Edit ${on}`, preview: parts.join("\n") };
     }
     case "release-pr":
       return { title: `Create a branch and draft PR in ${str(p.repo)}`, preview: str(p.summary) };
+    case "edit-comment": {
+      const what = p.target === "review" ? "review summary" : p.target === "review-comment" ? "inline comment" : "comment";
+      return { title: `Edit your ${what} on ${on}`, preview: p.before !== undefined ? `Before:\n${str(p.before)}\n\nAfter:\n${str(p.body)}` : str(p.body) };
+    }
+    case "delete-comment":
+      return { title: `Delete your ${p.target === "review-comment" ? "inline comment" : "comment"} on ${on}`, preview: str(p.body) };
     case "create-issue":
       return { title: `Open an issue in ${str(p.repo)}`, preview: `${str(p.title)}\n\n${str(p.body)}` };
   }

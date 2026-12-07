@@ -45,7 +45,7 @@
   <div class="wrap">
     <span class="kicker">Release notes</span>
     <h1>Every release.</h1>
-    <p class="sec-lede">New features, improvements and fixes in each version of the macOS app. Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
+    <p class="sec-lede">New features, improvements and fixes in each version of the desktop app (macOS, Linux and Windows). Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
   </div>
 </header>
 
@@ -54,7 +54,37 @@
     <div class="notes">
 
       <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.17</span><span class="rel-date">November 23, 2026</span><span class="rel-tag">Latest</span></div>
+        <div class="rel-meta"><span class="rel-ver">0.1.18</span><span class="rel-date">December 6, 2026</span><span class="rel-tag">Latest</span></div>
+        <div>
+          <h4>New</h4>
+          <ul>
+            <li><b>Linux and Windows builds</b> alongside macOS, on the GitHub releases page.</li>
+            <li><b>Edit and delete GitHub comments.</b> Change draft comments any time before you click Submit review (including in the submit dialog and in safe mode), edit your posted comments and review summaries, and delete your own comments.</li>
+            <li><b>PR details on the Review tab.</b> The Overview shows reviewers, assignees, labels, milestone and when the PR was opened and last updated, and lets you change them.</li>
+            <li><b>Comment from the PR Inbox.</b> The PR details pane has a comment box under the conversation.</li>
+            <li><b>Notifications for new PRs</b> in the repositories you pick under Settings → Notifications.</li>
+            <li><b>More context for AI chat.</b> Add files, or the whole PR, to a chat. Chats open docked on the right instead of over the code, and always include the PR's GitHub link.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>The Review tab picks up new commits by itself: Files changed updates without reloading.</li>
+            <li>Reviewers: removing a name withdraws the review request. Assignees can be edited, and labels can be picked from the repository's list.</li>
+            <li>If an organization ignores changes from the Nonlinear OAuth app, milestone changes are retried with your fallback personal access token.</li>
+            <li>The PR Inbox remembers which repository groups you collapsed.</li>
+            <li>Board: <kbd>⌘</kbd><kbd>Enter</kbd> saves and closes a card even when no text box is focused.</li>
+            <li>The theme button switches between light and dark in one click.</li>
+          </ul>
+          <h4>Fixed</h4>
+          <ul>
+            <li>“GitHub authentication required or expired” on the Review tab while Settings showed you as connected. A sign-in GitHub no longer accepts now asks you to sign in again.</li>
+            <li>Milestone changes that GitHub didn't apply showed as saved. The picker now stays open with the reason.</li>
+            <li>Unreadable text in light mode with a background image.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="rel">
+        <div class="rel-meta"><span class="rel-ver">0.1.17</span><span class="rel-date">November 23, 2026</span></div>
         <div>
           <h4>New</h4>
           <ul>

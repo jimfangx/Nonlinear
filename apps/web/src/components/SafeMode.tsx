@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useApp, useSettings, type StagedWrite } from "../lib/store";
 import { describeError, sendStaged, WriteBlocked } from "../lib/github";
-import { discardStaged, hasRunner } from "../lib/safemode";
+import { discardStaged, editStaged, editableStaged, hasRunner } from "../lib/safemode";
 import { Modal, timeAgo } from "./ui";
 
 /** Top-bar toggle. Turning safe mode off with staged changes opens the review first. */
@@ -43,6 +43,7 @@ export function SafeModeControl() {
 
 function StagedReview({ open, items, onClose, onDone }: { open: boolean; items: StagedWrite[]; onClose: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const online = useApp((x) => x.online);
   const toast = useApp((x) => x.toast);
@@ -90,12 +91,15 @@ function StagedReview({ open, items, onClose, onDone }: { open: boolean; items: 
               <b className="grow">{item.title}</b>
               <span className="faint small">{timeAgo(item.createdAt)}</span>
             </div>
-            {item.preview && <pre className="mono small staged-preview">{item.preview.slice(0, 4000)}</pre>}
-            {!hasRunner(item.id) && <div className="faint small">Staged before the app was reloaded; it will be replayed from the saved request.</div>}
+            {editing === item.id
+              ? <StagedEditor item={item} onDone={() => setEditing(null)} />
+              : item.preview && <pre className="mono small staged-preview">{item.preview.slice(0, 4000)}</pre>}
+            {!hasRunner(item.id) && !item.editedAt && <div className="faint small">Staged before the app was reloaded; it will be replayed from the saved request.</div>}
             {errors[item.id] && <div className="banner err small">{errors[item.id]}</div>}
             <div className="row">
               {item.url && <a className="small" href={item.url} target="_blank" rel="noreferrer">Open on GitHub ↗</a>}
               <span className="spacer" />
+              {editableStaged(item) && editing !== item.id && <button className="btn sm" disabled={busy === item.id} onClick={() => setEditing(item.id)}>Edit</button>}
               <button className="btn sm danger" disabled={busy === item.id} onClick={() => discardStaged(item.id)}>Discard</button>
               <button className="btn sm primary" disabled={!!busy || !online} onClick={() => void send(item)}>{busy === item.id ? "Sending…" : "Send"}</button>
             </div>
@@ -104,5 +108,33 @@ function StagedReview({ open, items, onClose, onDone }: { open: boolean; items: 
         {!items.length && <div className="empty small">Nothing left to review.</div>}
       </div>
     </Modal>
+  );
+}
+
+/** Edit the text of a staged comment, comment edit, LGTM or review (summary and each inline comment). */
+function StagedEditor({ item, onDone }: { item: StagedWrite; onDone: () => void }) {
+  const p = item.payload as { body?: string; request?: { body?: string; comments?: { path: string; line: number; body: string }[] } };
+  const review = item.kind === "review" ? p.request : undefined;
+  const [body, setBody] = useState((review ? review.body : p.body) ?? "");
+  const [comments, setComments] = useState(() => review?.comments?.map((c) => c.body) ?? []);
+  const empty = !review && item.kind !== "lgtm" && !body.trim();
+  return (
+    <form className="col" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); if (!empty) { editStaged(item.id, { body, comments }); onDone(); } }}>
+      <label className="col small" style={{ gap: 2 }}>
+        <span className="faint">{review ? "Review summary" : item.kind === "edit-comment" ? "New comment text" : "Comment"}</span>
+        <textarea className="input" autoFocus rows={4} value={body} onChange={(e) => setBody(e.target.value)} aria-label={review ? "Review summary" : "Comment text"} />
+      </label>
+      {review?.comments?.map((c, i) => (
+        <label key={i} className="col small" style={{ gap: 2 }}>
+          <span className="faint mono">{c.path}:{c.line}</span>
+          <textarea className="input" rows={3} value={comments[i] ?? ""} aria-label={`Inline comment on ${c.path} line ${c.line}`}
+            onChange={(e) => setComments((list) => list.map((x, j) => (j === i ? e.target.value : x)))} />
+        </label>
+      ))}
+      <div className="row">
+        <button className="btn sm primary" disabled={empty || comments.some((c) => !c.trim())}>Save</button>
+        <button type="button" className="btn sm" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
   );
 }

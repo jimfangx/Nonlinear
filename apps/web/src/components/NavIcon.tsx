@@ -1,6 +1,7 @@
 const paths = {
   close: "M6 6l12 12M18 6L6 18",
   trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 10v6 M14 10v6",
+  pencil: "M4 20h4L19 9l-4-4L4 16v4z M13 7l4 4",
   search: "M15.5 15.5L21 21M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0z",
   copy: "M8 8h12v12H8z M4 16V4h12",
   pin: "M15.5 3.5l5 5-3 2-1 4-2 2-7-7 2-2 4-1 2-3z M11 13l-7 7",

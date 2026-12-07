@@ -235,6 +235,16 @@ async function authRefresh(env: Env, req: Request): Promise<Response> {
   const oldHash = await sha256(auth.slice(7));
   const row = await env.DB.prepare("SELECT s.user_id, s.token_ct, s.scopes, s.expires_at, u.login FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?").bind(oldHash).first<{ user_id: number; token_ct: string; scopes: string; expires_at: number; login: string }>();
   if (!row || row.expires_at + REFRESH_GRACE_MS < Date.now() || !userAllowed(env, row.login)) return json(env, req, 401, { error: "session cannot be renewed; sign in again" });
+  // The session may be fine while GitHub revoked its token (it keeps at most 10 per user and app,
+  // so later sign-ins retire older ones). Renewing would carry the dead token over and every proxied
+  // call would keep failing with 401, so make the app sign in again instead.
+  const gh = await fetch(`${env.GITHUB_API ?? "https://api.github.com"}/user`, {
+    headers: { authorization: `Bearer ${await open(env, row.token_ct)}`, accept: "application/vnd.github+json", "user-agent": "nonlinear-sync" },
+  }).catch(() => null);
+  if (gh?.status === 401) {
+    await env.DB.prepare("DELETE FROM sessions WHERE id_hash = ?").bind(oldHash).run();
+    return json(env, req, 401, { error: "GitHub no longer accepts this sign-in; sign in again" });
+  }
   const secret = randomToken();
   await env.DB.prepare("INSERT INTO sessions (id_hash, user_id, token_ct, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(await sha256(secret), row.user_id, row.token_ct, row.scopes, Date.now() + SESSION_TTL_MS, Date.now())

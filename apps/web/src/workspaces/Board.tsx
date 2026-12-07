@@ -320,14 +320,23 @@ function CardEditor({ card, fresh, context, onClose }: { card: FeatureCard; fres
     save({ ...latest(), repos: [...new Set([...latest().repos, repo])] });
     setRepoIn("");
   };
+  // ⌘/Ctrl+Enter closes the card wherever focus is (a text box, the board, or
+  // nothing), except inside a dialog opened on top of the card.
+  const commitRef = useRef(commitAndClose);
+  commitRef.current = commitAndClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest(".overlay")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      commitRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   return (
-    <aside className="board-details" aria-label="Feature card" data-search-pane onKeyDownCapture={(e) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        e.stopPropagation();
-        commitAndClose();
-      }
-    }}>
+    <aside className="board-details" aria-label="Feature card" data-search-pane>
       <div className="inbox-detail-header"><span>Feature card</span><button className="btn ghost sm" aria-label="Close card" onClick={onClose}>✕</button></div>
       <div className="col pad">
         <input ref={titleRef} className="input" style={{ fontSize: 16, fontWeight: 600 }} value={c.title} onChange={(e) => save({ ...c, title: e.target.value })} aria-label="Title" />

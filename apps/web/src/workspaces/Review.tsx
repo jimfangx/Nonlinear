@@ -24,7 +24,8 @@ import {
   type RawReviewComment,
 } from "@nonlinear/core";
 import { useApp, useSettings, type AIChat } from "../lib/store";
-import { describeError, deferredNotice, enrichPR, githubApi, guardedWrite, WriteBlocked, cachedCapabilities, signalReviewStart, submitLGTM } from "../lib/github";
+import { EditBox } from "../components/EditBox";
+import { editComment, deleteComment, type CommentTarget, describeError, deferredNotice, enrichPR, githubApi, guardedWrite, WriteBlocked, cachedCapabilities, signalReviewStart, submitLGTM } from "../lib/github";
 import { loadPRDiff, remapIfHeadChanged, fileSectionOf, loadReviewCommits, loadReviewCommitDiff, loadPRConversation, type LoadedDiff } from "../lib/review";
 import { aiAllowedFor, estimate, latestSummary, model, summarize } from "../lib/ai";
 import { renderMarkdown } from "../lib/markdown";
@@ -32,6 +33,7 @@ import { useChainGraph } from "../lib/chains";
 import { useActions } from "../lib/keys";
 import { CIChip, ReviewChip, PRStateChip, timeAgo, Modal, DiffStat, Split } from "../components/ui";
 import { ChainPanel } from "../components/ChainPanel";
+import { PRMetaFields } from "./PRDetail";
 import { ReviewFiles } from "./ReviewFiles";
 
 /* ---------------- Entry: repo picker + All/Open/Closed list (§5.1) ---------------- */
@@ -159,7 +161,8 @@ export function ReviewPR() {
       if (current && current.target.path === target.path && current.target.selected === target.selected && current.target.context === target.context) return current;
       return { target, id: (current?.id ?? 0) + 1, chatId: newId("chat") };
     });
-    if (!ask || ask.target.path !== target.path || ask.target.selected !== target.selected || ask.target.context !== target.context) setAskDocked(false);
+    // Open in the chat panel on the right, beside the code, rather than in a window over it.
+    setAskDocked(true);
     setAskVisible(true);
   };
   /** A conversation about the whole PR: its diff (bounded), without files excluded from AI. */
@@ -204,6 +207,32 @@ export function ReviewPR() {
       if (!useApp.getState().prs[key]) setErr(describeError(e));
       else useApp.getState().toast("warn", `Showing cached PR: ${describeError(e)}`);
     });
+  }, [key]);
+
+  // Pick up new pushes while the PR is open: every minute while visible, and on returning to the
+  // window. One conditional request (free when unchanged); a full refresh only when the head or
+  // base moved, which reloads the diff and the Files changed list.
+  useEffect(() => {
+    let lastCheck = Date.now();
+    const check = async () => {
+      const cur = useApp.getState().prs[key];
+      const r = parsePRKey(key);
+      if (!cur || !r || document.visibilityState !== "visible" || !useApp.getState().online || Date.now() - lastCheck < 15_000) return;
+      lastCheck = Date.now();
+      try {
+        const pull = await (await githubApi()).getPull(r.owner, r.repo, r.number);
+        if (pull.head.sha !== cur.headSha || pull.base.sha !== cur.baseSha) await enrichPR(key);
+      } catch { /* offline or rate-limited: try again later */ }
+    };
+    const timer = window.setInterval(() => void check(), 60_000);
+    const onVisible = () => void check();
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [key]);
 
   useEffect(() => {
@@ -319,7 +348,7 @@ export function ReviewPR() {
           <div ref={setAskDock} className="review-ask-dock" />
         </Split>
       </div>
-      {ask && <AskAI key={ask.id} chatId={ask.chatId} target={ask.target} docked={askDocked} dock={askDock} onSwitch={openChat}
+      {ask && <AskAI key={ask.id} chatId={ask.chatId} target={ask.target} diff={diff} docked={askDocked} dock={askDock} onSwitch={openChat}
         onDock={() => { setAskDocked(true); setAskVisible(true); }}
         onClose={() => { if (askDocked) setAskVisible(false); else setAsk(null); }} />}
     </div>
@@ -401,6 +430,9 @@ function Overview({ pr, diff }: { pr: PRSnapshot; diff: LoadedDiff | null }) {
           </section>
         </div>
         <div className="col" style={{ width: 360, flex: "none" }}>
+          <section className="panel pad">
+            <PRMetaFields prKey={pr.key} stacked />
+          </section>
           <section className="panel pad">
             <ChainPanel pr={pr.key} />
           </section>
@@ -604,7 +636,8 @@ function CommitPeek({ pr, commit, onClose }: { pr: PRSnapshot; commit: CommitNod
 
 /* ---------------- Conversation ---------------- */
 
-type Event = { at: string; kind: "comment" | "review" | "inline"; user: string; body: string; url: string; extra?: string };
+type Event = { at: string; kind: "comment" | "review" | "inline"; id: number; user: string; body: string; url: string; extra?: string };
+const EDIT_TARGET: Record<Event["kind"], CommentTarget> = { comment: "issue-comment", review: "review", inline: "review-comment" };
 
 function Conversation({ pr, revision }: { pr: PRSnapshot; revision: number }) {
   const [events, setEvents] = useState<Event[] | null>(null);
@@ -613,14 +646,50 @@ function Conversation({ pr, revision }: { pr: PRSnapshot; revision: number }) {
   const toast = useApp((s) => s.toast);
   const r = parsePRKey(pr.key)!;
   const canReview = cachedCapabilities(`${r.owner}/${r.repo}`.toLowerCase()).has("can-review");
+  const me = useSettings().me?.toLowerCase() ?? null;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveEdit = async (e: Event, body: string) => {
+    setSaving(true);
+    try {
+      const res = await editComment(pr.key, { target: EDIT_TARGET[e.kind], id: e.id, body, before: e.body });
+      const notice = deferredNotice(res, "Comment edit");
+      if (notice) toast("warn", notice);
+      else {
+        toast("success", "Comment updated on GitHub");
+        setEvents((list) => list?.map((x) => (x.kind === e.kind && x.id === e.id ? { ...x, body } : x)) ?? null);
+        void load(Date.now());
+      }
+      setEditing(null);
+    } catch (err) {
+      toast("error", err instanceof WriteBlocked ? err.message : describeError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const remove = async (e: Event) => {
+    if (e.kind === "review") return;
+    try {
+      const res = await deleteComment(pr.key, { target: e.kind === "inline" ? "review-comment" : "issue-comment", id: e.id, body: e.body });
+      const notice = deferredNotice(res, "Comment deletion");
+      if (notice) toast("warn", notice);
+      else {
+        toast("success", "Comment deleted on GitHub");
+        setEvents((list) => list?.filter((x) => !(x.kind === e.kind && x.id === e.id)) ?? null);
+        void load(Date.now());
+      }
+    } catch (err) {
+      toast("error", err instanceof WriteBlocked ? err.message : describeError(err));
+    }
+  };
   const load = async (refreshAfter = 0) => {
     setErr(null);
     try {
       const [ic, rv, rc] = await loadPRConversation(pr, refreshAfter);
       const ev: Event[] = [
-        ...ic.map((x: RawIssueComment) => ({ at: x.created_at, kind: "comment" as const, user: x.user?.login ?? "?", body: x.body, url: x.html_url })),
-        ...rv.filter((x: RawReview) => x.body || x.state !== "COMMENTED").map((x: RawReview) => ({ at: x.submitted_at ?? "", kind: "review" as const, user: x.user?.login ?? "?", body: x.body, url: x.html_url, extra: x.state })),
-        ...rc.map((x: RawReviewComment) => ({ at: x.created_at, kind: "inline" as const, user: x.user?.login ?? "?", body: x.body, url: x.html_url, extra: `${x.path}:${x.line ?? x.original_line}` })),
+        ...ic.map((x: RawIssueComment) => ({ at: x.created_at, kind: "comment" as const, id: x.id, user: x.user?.login ?? "?", body: x.body, url: x.html_url })),
+        ...rv.filter((x: RawReview) => x.body || x.state !== "COMMENTED").map((x: RawReview) => ({ at: x.submitted_at ?? "", kind: "review" as const, id: x.id, user: x.user?.login ?? "?", body: x.body, url: x.html_url, extra: x.state })),
+        ...rc.map((x: RawReviewComment) => ({ at: x.created_at, kind: "inline" as const, id: x.id, user: x.user?.login ?? "?", body: x.body, url: x.html_url, extra: `${x.path}:${x.line ?? x.original_line}` })),
       ].sort((a, b) => a.at.localeCompare(b.at));
       setEvents(ev);
     } catch (e) {
@@ -634,21 +703,33 @@ function Conversation({ pr, revision }: { pr: PRSnapshot; revision: number }) {
     <div className="page" style={{ maxWidth: 900 }}>
       {err && <div className="banner err">{err}</div>}
       {!events && !err && <div className="empty">Loading…</div>}
-      {events?.map((e, i) => (
-        <div key={i} className="panel pad" style={{ marginBottom: 8 }}>
+      {events?.map((e) => {
+        const editKey = `${e.kind}:${e.id}`;
+        const mine = canReview && !!me && e.user.toLowerCase() === me;
+        return (
+        <div key={editKey} className="panel pad" style={{ marginBottom: 8 }}>
           <div className="row small">
             <b>{e.user}</b>
             {e.kind === "review" && <span className={`chip ${e.extra === "APPROVED" ? "ok" : e.extra === "CHANGES_REQUESTED" ? "err" : ""}`}>{e.extra?.toLowerCase().replace("_", " ")}</span>}
             {e.kind === "inline" && <span className="chip mono">{e.extra}</span>}
             <span className="faint">{timeAgo(e.at)}</span>
             <span className="spacer" />
+            {mine && editing !== editKey && (
+              <button className="btn ghost sm" onClick={() => setEditing(editKey)} aria-label={`Edit your ${e.kind === "review" ? "review summary" : "comment"}`} title="Edit on GitHub"><NavIcon name="pencil" /></button>
+            )}
+            {mine && e.kind !== "review" && editing !== editKey && (
+              <button className="btn ghost sm" onClick={() => void remove(e)} aria-label="Delete your comment" title="Delete on GitHub"><NavIcon name="trash" /></button>
+            )}
             <a href={e.url} target="_blank" rel="noreferrer" className="small">
               ↗
             </a>
           </div>
-          <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(e.body) }} />
+          {editing === editKey
+            ? <EditBox initial={e.body} label={`Edit your ${e.kind === "review" ? "review summary" : "comment"}`} busy={saving} note="Updates it on GitHub (visible to everyone)." onSave={(body) => void saveEdit(e, body)} onCancel={() => setEditing(null)} />
+            : <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(e.body) }} />}
         </div>
-      ))}
+        );
+      })}
       <div className="panel pad col">
         <textarea className="input" placeholder={canReview ? "Comment on GitHub (visible to everyone)…" : "Sign in with write consent to comment"} value={text} onChange={(e) => setText(e.target.value)} disabled={!canReview} />
         <div className="row">
@@ -685,6 +766,7 @@ function SubmitReviewButton({ pr, onSubmitted }: { pr: PRSnapshot; onSubmitted: 
   const [event, setEvent] = useState<"COMMENT" | "APPROVE" | "REQUEST_CHANGES">("COMMENT");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<string | null>(null);
   const toast = useApp((s) => s.toast);
   const remove = useApp((s) => s.remove);
   const r = parsePRKey(pr.key)!;
@@ -753,7 +835,21 @@ function SubmitReviewButton({ pr, onSubmitted }: { pr: PRSnapshot; onSubmitted: 
               </label>
             ))}
             <div className="small">
-              {drafts.length} draft inline comment(s) will be included.
+              {drafts.length > 0 ? `${drafts.filter((d) => d.headSha === pr.headSha).length} draft inline comment(s) will be included. You can still edit or remove them:` : "No draft inline comments."}
+              {drafts.filter((d) => d.headSha === pr.headSha).map((d) => (
+                <div key={d.id} className="panel pad small col" style={{ gap: 4, marginTop: 6 }}>
+                  <div className="row">
+                    <span className="mono faint grow ellipsis">{d.path}:{d.startLine ? `${d.startLine}–` : ""}{d.line}</span>
+                    {editingDraft !== d.id && <>
+                      <button type="button" className="btn ghost sm" aria-label={`Edit draft on ${d.path} line ${d.line}`} onClick={() => setEditingDraft(d.id)}><NavIcon name="pencil" /></button>
+                      <button type="button" className="btn ghost sm" aria-label={`Remove draft on ${d.path} line ${d.line}`} onClick={() => remove("drafts", d.id)}><NavIcon name="trash" /></button>
+                    </>}
+                  </div>
+                  {editingDraft === d.id
+                    ? <EditBox initial={d.body} label="Edit draft comment" onSave={(text) => { useApp.getState().put("drafts", d.id, { ...d, body: text }); setEditingDraft(null); }} onCancel={() => setEditingDraft(null)} />
+                    : <div style={{ whiteSpace: "pre-wrap" }}>{d.body}</div>}
+                </div>
+              ))}
               {obsolete.length > 0 && <div className="banner warn">{obsolete.length} draft(s) were written against an older head and cannot be anchored; they will be kept locally. Re-anchor or post them as PR-level comments.</div>}
             </div>
             <div className="faint small">Your private “Reviewed” progress is separate from GitHub approvals.</div>

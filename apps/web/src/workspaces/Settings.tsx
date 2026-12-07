@@ -5,12 +5,13 @@ import { fnv1a, monthOf, newSalt, parsePRKey, revalidate, type Intention, type R
 import { useApp, useSettings, DEFAULT_KEYS, DEFAULT_LSP } from "../lib/store";
 import { getSecret, setSecret, putBlob, getBlob, deleteBlob, eraseEverything } from "../lib/db";
 import { BACKGROUND_BLOB, COLOR_THEMES } from "../lib/theme";
-import { githubApi, githubAvatarUrl, resetClient, describeError, freshCapabilities, enrichPR, updatePRFields, writeChainBlock, FALLBACK_TOKEN_SECRET, oauthRestrictedOrgs } from "../lib/github";
+import { githubApi, githubAvatarUrl, resetClient, describeError, freshCapabilities, enrichPR, updatePRFields, writeChainBlock, FALLBACK_TOKEN_SECRET, oauthRestrictedOrgs, runCommentEdit, runCommentDelete, type EditCommentPayload, type DeleteCommentPayload } from "../lib/github";
 import { resolveConflict, syncOnce } from "../lib/sync";
 import { cloudUrl, connect, currentState, disconnect, recoveryKey, requestPairing, resetEncryption, applyRecoveryKey, DEFAULT_CLOUD_URL, type CloudState } from "../lib/cloud";
 import { PROVIDERS, aiPolicyActive } from "../lib/ai";
 import { isDesktop, desktop } from "../lib/platform";
 import { askConfirm, download, timeAgo, Modal } from "../components/ui";
+import { notificationPermission, notify, requestNotifications, type NotifyPermission } from "../lib/notify";
 
 export function SettingsPage() {
   useEffect(() => {
@@ -25,6 +26,7 @@ export function SettingsPage() {
         <ConflictsSection />
         <GitHubSection />
         <IntentionsSection />
+        <NotificationsSection />
         <PolicySection />
         <AISection />
         <KeysSection />
@@ -108,12 +110,12 @@ function AppearanceSection() {
           </div>
           {preview && (
             <label className="row small">
-              Darkness
-              <input type="range" min={0} max={0.95} step={0.05} value={s.backgroundDim} onChange={(e) => set({ backgroundDim: Number(e.target.value) })} aria-label="Background darkness" />
+              Fade
+              <input type="range" min={0} max={0.95} step={0.05} value={s.backgroundDim} onChange={(e) => set({ backgroundDim: Number(e.target.value) })} aria-label="Background fade" />
               <span className="mono">{Math.round(s.backgroundDim * 100)}%</span>
             </label>
           )}
-          <span className="faint small">Stored only on this device. A dark mask keeps text readable.</span>
+          <span className="faint small">Stored only on this device. The image is faded toward the theme's background so text stays readable.</span>
         </div>
       </div>
     </Section>
@@ -265,7 +267,7 @@ function IntentionsSection() {
       const pr = await enrichPR(i.prKey);
       const r = parsePRKey(i.prKey)!;
       const { caps } = await freshCapabilities(`${r.owner}/${r.repo}`.toLowerCase());
-      put("intentions", i.id, revalidate(i, { headSha: pr.headSha, bodyHash: pr.body != null ? fnv1a(pr.body) : null, state: pr.state, canWrite: caps.has(i.kind === "comment" || i.kind === "review" ? "can-review" : "can-edit-metadata") }));
+      put("intentions", i.id, revalidate(i, { headSha: pr.headSha, bodyHash: pr.body != null ? fnv1a(pr.body) : null, state: pr.state, canWrite: caps.has(i.kind === "comment" || i.kind === "review" || i.kind === "edit-comment" || i.kind === "delete-comment" ? "can-review" : "can-edit-metadata") }));
     } catch (e) {
       toast("error", describeError(e));
     }
@@ -276,6 +278,8 @@ function IntentionsSection() {
       const c = await githubApi();
       const p = i.payload as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       if (i.kind === "comment") await c.createIssueComment(r.owner, r.repo, r.number, p.body);
+      else if (i.kind === "edit-comment") await runCommentEdit(i.prKey, p as EditCommentPayload);
+      else if (i.kind === "delete-comment") await runCommentDelete(i.prKey, p as DeleteCommentPayload);
       else if (i.kind === "chain-block") {
         const res = await writeChainBlock(i.prKey, p.baseBody, p.content);
         if ("kind" in res && res.kind === "conflict") throw new Error(res.reason);
@@ -322,6 +326,55 @@ function IntentionsSection() {
 }
 
 /* ---------------- Inbox policy ---------------- */
+
+/* ---------------- Notifications ---------------- */
+
+function NotificationsSection() {
+  const s = useSettings();
+  const set = useApp((x) => x.setSettings);
+  const toast = useApp((x) => x.toast);
+  const views = useApp((x) => x.views);
+  const [permission, setPermission] = useState<NotifyPermission | null>(null);
+  useEffect(() => { void notificationPermission().then(setPermission).catch(() => setPermission("unsupported")); }, []);
+  const watched = s.notifyRepos ?? [];
+  const repos = [...new Set([...Object.values(views).flatMap((v) => v.repos.map((r) => r.toLowerCase())), ...watched])].sort();
+  const toggle = async (repo: string, on: boolean) => {
+    if (on) {
+      const p = await requestNotifications().catch(() => "unsupported" as const);
+      setPermission(p);
+      if (p === "denied") toast("warn", isDesktop() ? "Notifications are turned off for Nonlinear. Allow them in System Settings → Notifications." : "Notifications are blocked for this site. Allow them in your browser's site settings.");
+      if (p === "unsupported") toast("warn", "This browser doesn't support notifications.");
+    }
+    const cur = useApp.getState().settings_().notifyRepos ?? [];
+    set({ notifyRepos: on ? [...new Set([...cur, repo])] : cur.filter((r) => r !== repo) });
+  };
+  return (
+    <Section title="Notifications" id="notifications">
+      <p className="faint small" style={{ margin: 0 }}>
+        Get a system notification when a pull request is opened in a core repository. Nonlinear checks every few minutes while it's open; PRs you open yourself are skipped.
+      </p>
+      {permission === "denied" && <div className="banner warn small">{isDesktop() ? "Notifications are turned off for Nonlinear in System Settings → Notifications." : "Notifications are blocked for this site in your browser's settings."}</div>}
+      {permission === "unsupported" && <div className="banner warn small">This browser doesn't support notifications.</div>}
+      {!repos.length && <div className="empty small">Add repositories to a view in the Inbox to choose core repositories here.</div>}
+      <div className="col" style={{ gap: 4 }} role="group" aria-label="Core repositories">
+        {repos.map((repo) => (
+          <label key={repo} className="row small">
+            <input type="checkbox" checked={watched.includes(repo)} onChange={(e) => void toggle(repo, e.target.checked)} /> <span className="mono">{repo}</span>
+          </label>
+        ))}
+      </div>
+      {watched.length > 0 && (
+        <div className="row">
+          <button className="btn sm" onClick={async () => {
+            const p = await requestNotifications().catch(() => "unsupported" as const);
+            setPermission(p);
+            if (!(await notify("Nonlinear notifications are on", `Watching ${watched.length} core repositor${watched.length === 1 ? "y" : "ies"} for new pull requests.`))) toast("warn", "Notifications aren't allowed yet.");
+          }}>Send a test notification</button>
+        </div>
+      )}
+    </Section>
+  );
+}
 
 function PolicySection() {
   const s = useSettings();

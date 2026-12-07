@@ -99,7 +99,18 @@ function InboxView({ view, onEdit, requested }: { view: RepositoryView; onEdit: 
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  // Collapsed groups are remembered per view (settings.layout.inboxCollapsed[viewId]).
+  const collapsedSaved = (settings.layout.inboxCollapsed as Record<string, string[]> | undefined)?.[view.id];
+  const collapsed = useMemo(() => new Set(collapsedSaved ?? []), [collapsedSaved]);
+  const setCollapsed = useCallback((update: Set<string> | ((old: Set<string>) => Set<string>)) => {
+    const state = useApp.getState();
+    const layout = state.settings_().layout;
+    const all = (layout.inboxCollapsed as Record<string, string[]> | undefined) ?? {};
+    const old = new Set(all[view.id] ?? []);
+    const next = typeof update === "function" ? update(old) : update;
+    if (next === old) return;
+    state.setSettings({ layout: { ...layout, inboxCollapsed: { ...all, [view.id]: [...next] } } });
+  }, [view.id]);
   const current = requested;
   const activePR = current ? prs[current] : undefined;
 

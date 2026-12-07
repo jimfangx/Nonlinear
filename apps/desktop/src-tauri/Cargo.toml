@@ -1,6 +1,6 @@
 [package]
 name = "nonlinear-desktop"
-version = "0.1.17"
+version = "0.1.18"
 edition = "2021"
 description = "Nonlinear desktop shell: Tauri 2 + Rust core (git, SQLite, keychain, SSH helper)"
 license = "MIT"
@@ -20,6 +20,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 ureq = { version = "2", features = ["json"] }
 wait-timeout = "0.2"
+tauri-plugin-notification = "2"
 
 [profile.release]
 lto = true

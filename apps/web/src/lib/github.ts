@@ -50,6 +50,8 @@ const DIRECT_API = "https://api.github.com";
 /** Organizations (lower-case) that refused the OAuth app this session; their calls go straight to the fallback token. */
 export const oauthRestrictedOrgs = new Set<string>();
 let clientFallback: string | null | undefined;
+/** Direct GitHub client using the fallback personal access token, when one is saved. */
+let fallbackClient: GitHubClient | null = null;
 let lastRenewAt = 0;
 
 /** Repository owner a REST path refers to, if any. */
@@ -100,10 +102,12 @@ export async function githubApi(): Promise<GitHubClient> {
     const onRateLimit = (r: RateLimit) => useApp.setState({ rateLimit: r });
     // Through the sync server the token is the session: renew it on 401 instead of failing.
     const renewToken = viaOAuth
-      ? async () => {
+      ? async (used: string) => {
           // Sync (or another window) may already have rotated the session: use the stored one first.
+          // Compare with the token this request used, not the newest client's: a request from a client
+          // built before the rotation would otherwise rotate again and invalidate the current session.
           const stored = (await getSecret("github-token")) ?? null;
-          if (stored && stored !== clientToken) return (clientToken = stored);
+          if (stored && stored !== used) return (clientToken = stored);
           // A 401 right after a renewal comes from GitHub itself (revoked grant), not the session.
           if (Date.now() - lastRenewAt < 60_000) return null;
           lastRenewAt = Date.now();
@@ -113,9 +117,11 @@ export async function githubApi(): Promise<GitHubClient> {
         }
       : undefined;
     const primary = new GitHubClient({ token, baseUrl: base, publicOnly: s.publicOnly, cache: etagCache, onRateLimit, renewToken });
+    fallbackClient = null;
     if (fallback) {
       // Same conditional-request cache: entries are keyed by full URL, so proxy and direct responses never mix.
       const direct = new GitHubClient({ token: fallback, baseUrl: DIRECT_API, publicOnly: s.publicOnly, cache: etagCache, onRateLimit });
+      fallbackClient = direct;
       withOrgFallback(primary, direct, oauthRestrictedOrgs, (owner) =>
         useApp.getState().toast("info", `${owner} blocks the OAuth app, so Nonlinear is using your personal access token for ${owner}.`));
     }
@@ -191,7 +197,9 @@ export function describeError(e: unknown): string {
       case "rate-limited":
         return "GitHub rate limit reached. Sign in or add a token to raise the limit; cached data remains available.";
       case "auth":
-        return "GitHub authentication required or expired. Reconnect in Settings.";
+        return useApp.getState().settings_().authMode === "oauth"
+          ? "GitHub rejected the sign-in. Open Settings → Nonlinear Cloud and click Connect to sign in again."
+          : "GitHub authentication required or expired. Reconnect in Settings.";
       case "private-blocked":
         return e.message;
       case "network":
@@ -298,14 +306,15 @@ export function enrichPR(key: string): Promise<PRSnapshot> {
   return request;
 }
 
-async function loadEnrichedPR(key: string): Promise<PRSnapshot> {
+/** `known` fields override what GitHub returned (values a write response just confirmed). */
+async function loadEnrichedPR(key: string, known: Partial<PRSnapshot> = {}): Promise<PRSnapshot> {
   const r = parsePRKey(key);
   if (!r) throw new Error(`bad PR key ${key}`);
   const c = await githubApi();
   const [pull, reviews] = await Promise.all([c.getPull(r.owner, r.repo, r.number), c.listReviews(r.owner, r.repo, r.number)]);
   if (pull.base.repo.private && useApp.getState().settings_().publicOnly) throw new GitHubError("Public-only mode: private repository", 403, "private-blocked");
   const ci = await c.ciState(r.owner, r.repo, pull.head.sha);
-  const snap = toSnapshot(pull, { reviews, ci });
+  const snap = { ...toSnapshot(pull, { reviews, ci }), ...known };
   storeSnapshots([snap]);
   return snap;
 }
@@ -440,6 +449,8 @@ function replayFromPayload(item: StagedWrite): () => Promise<unknown> {
     if (!r) throw new Error("This change can't be replayed after a reload. Discard it and redo the action.");
     switch (item.kind) {
       case "comment": return c.createIssueComment(r.owner, r.repo, r.number, p.body);
+      case "edit-comment": return runCommentEdit(item.prKey!, p as EditCommentPayload);
+      case "delete-comment": return runCommentDelete(item.prKey!, p as DeleteCommentPayload);
       case "review": return c.submitReview(r.owner, r.repo, r.number, p.request);
       case "lgtm": return c.submitReview(r.owner, r.repo, r.number, { commit_id: p.commit_id, event: "APPROVE", body: p.body || "LGTM" });
       case "review-start": return c.requestReviewers(r.owner, r.repo, r.number, [p.login]);
@@ -452,13 +463,61 @@ function replayFromPayload(item: StagedWrite): () => Promise<unknown> {
       case "update-body": case "labels": case "milestone": case "reviewers": {
         if (p.body !== undefined || p.title !== undefined) await c.updatePull(r.owner, r.repo, r.number, { title: p.title, body: p.body });
         if (p.labels) await c.setLabels(r.owner, r.repo, r.number, p.labels);
-        if (p.milestone !== undefined) await c.setMilestone(r.owner, r.repo, r.number, p.milestone);
+        if (p.milestone !== undefined) await setMilestoneChecked(c, r.owner, r.repo, r.number, p.milestone);
         if (p.reviewers?.length) await c.requestReviewers(r.owner, r.repo, r.number, p.reviewers);
+        if (p.removeReviewers?.length) await c.removeRequestedReviewers(r.owner, r.repo, r.number, p.removeReviewers);
+        if (p.assignees) await c.setAssignees(r.owner, r.repo, r.number, p.assignees);
         return;
       }
       default: throw new Error("This change can't be replayed after a reload. Discard it and redo the action.");
     }
   };
+}
+
+/** Which kind of GitHub comment an edit targets: PR conversation comment, inline review comment, or review summary. */
+export type CommentTarget = "issue-comment" | "review-comment" | "review";
+
+export interface EditCommentPayload {
+  target: CommentTarget;
+  id: number;
+  body: string;
+  /** previous text, shown in the safe-mode review */
+  before?: string;
+}
+
+/** Send a comment edit (used directly, when replaying a staged edit, and for queued offline edits). */
+export async function runCommentEdit(prKey: string, p: EditCommentPayload): Promise<unknown> {
+  const r = parsePRKey(prKey);
+  if (!r) throw new Error(`bad PR key ${prKey}`);
+  const c = await githubApi();
+  if (p.target === "issue-comment") return c.updateIssueComment(r.owner, r.repo, p.id, p.body);
+  if (p.target === "review-comment") return c.updateReviewComment(r.owner, r.repo, p.id, p.body);
+  return c.updateReview(r.owner, r.repo, r.number, p.id, p.body);
+}
+
+export interface DeleteCommentPayload {
+  target: Exclude<CommentTarget, "review">;
+  id: number;
+  /** the comment's text, shown in the safe-mode review */
+  body: string;
+}
+
+/** Send a comment deletion. */
+export async function runCommentDelete(prKey: string, p: DeleteCommentPayload): Promise<unknown> {
+  const r = parsePRKey(prKey);
+  if (!r) throw new Error(`bad PR key ${prKey}`);
+  const c = await githubApi();
+  return p.target === "issue-comment" ? c.deleteIssueComment(r.owner, r.repo, p.id) : c.deleteReviewComment(r.owner, r.repo, p.id);
+}
+
+/** Delete your comment on GitHub (a submitted review's summary can't be deleted, only edited). Staged in safe mode. */
+export function deleteComment(prKey: string, p: DeleteCommentPayload) {
+  return guardedWrite(prKey, "can-review", "delete-comment", { ...p }, () => runCommentDelete(prKey, p));
+}
+
+/** Edit a comment already on GitHub. Staged in safe mode and queued offline like other writes. */
+export function editComment(prKey: string, p: EditCommentPayload) {
+  return guardedWrite(prKey, "can-review", "edit-comment", { ...p }, () => runCommentEdit(prKey, p));
 }
 
 /** Approve on GitHub with an "LGTM" review. */
@@ -523,7 +582,35 @@ function pickEnriched(s: PRSnapshot | undefined): Partial<PRSnapshot> {
   return { reviews: s.reviews, reviewDecision: s.reviewDecision, ci: s.ci };
 }
 
-export async function updatePRFields(prKey: string, patch: { title?: string; body?: string; labels?: string[]; milestone?: number | null; reviewers?: string[] }) {
+/**
+ * Set (or clear) a milestone and confirm GitHub applied it. GitHub answers 200 but silently keeps
+ * the old milestone when the token isn't allowed to change it, so the response is checked.
+ * Returns the milestone title now on GitHub.
+ */
+export async function setMilestoneChecked(c: GitHubClient, owner: string, repo: string, n: number, milestone: number | null): Promise<string | null> {
+  type Reply = { milestone?: { number: number; title: string } | null } | null;
+  const applied = (res: Reply) => !res || !("milestone" in res) || (res.milestone?.number ?? null) === milestone;
+  let res = await c.setMilestone(owner, repo, n, milestone) as Reply;
+  const org = owner.toLowerCase();
+  if (!applied(res) && fallbackClient && !oauthRestrictedOrgs.has(org)) {
+    // Organizations that block the OAuth app can also make GitHub ignore metadata writes without an
+    // error. Retry with the fallback token, and keep using it for this organization this session.
+    oauthRestrictedOrgs.add(org);
+    useApp.getState().toast("info", `${owner} ignored the change from the OAuth app, so Nonlinear is using your personal access token for ${owner}.`);
+    res = await fallbackClient.setMilestone(owner, repo, n, milestone) as Reply;
+  }
+  if (!applied(res)) {
+    const what = milestone === null ? `GitHub kept the milestone on ${owner}/${repo}#${n}.` : `GitHub didn't apply the milestone to ${owner}/${repo}#${n}.`;
+    throw new Error(fallbackClient
+      ? `${what} Your personal access token isn't allowed to change milestones in ${owner}/${repo} either (a classic token needs the public_repo scope; a fine-grained token needs Issues: write and the organization's approval).`
+      : `${what} ${owner} probably blocks the Nonlinear OAuth app. Add a personal access token under Settings → Nonlinear Cloud (fallback token), or have an owner of ${owner} approve the app in the organization's third-party access settings.`);
+  }
+  return res && "milestone" in res ? res.milestone?.title ?? null : null;
+}
+
+export type PRFieldsPatch = { title?: string; body?: string; labels?: string[]; milestone?: number | null; reviewers?: string[]; removeReviewers?: string[]; assignees?: string[] };
+
+export async function updatePRFields(prKey: string, patch: PRFieldsPatch) {
   const r = parsePRKey(prKey)!;
   return guardedWrite(prKey, "can-edit-metadata", "update-body", patch, async () => {
     const c = await githubApi();
@@ -536,10 +623,31 @@ export async function updatePRFields(prKey: string, patch: { title?: string; bod
       }
       await c.updatePull(r.owner, r.repo, r.number, { title: patch.title, body: patch.body });
     }
-    if (patch.labels) await c.setLabels(r.owner, r.repo, r.number, patch.labels);
-    if (patch.milestone !== undefined) await c.setMilestone(r.owner, r.repo, r.number, patch.milestone);
+    // GitHub's write responses are the truth for these fields: a re-read right after a write can
+    // still return the old PR (an earlier refresh in flight, or GitHub's read replicas lagging).
+    const known: Partial<PRSnapshot> = {};
+    if (patch.labels) {
+      const res = await c.setLabels(r.owner, r.repo, r.number, patch.labels) as { name: string }[] | null;
+      known.labels = Array.isArray(res) ? res.map((l) => l.name) : patch.labels;
+    }
+    if (patch.milestone !== undefined) {
+      known.milestone = await setMilestoneChecked(c, r.owner, r.repo, r.number, patch.milestone);
+    }
     if (patch.reviewers?.length) await c.requestReviewers(r.owner, r.repo, r.number, patch.reviewers);
-    return enrichPR(prKey);
+    if (patch.removeReviewers?.length) await c.removeRequestedReviewers(r.owner, r.repo, r.number, patch.removeReviewers);
+    if (patch.reviewers?.length || patch.removeReviewers?.length) {
+      const cur = useApp.getState().prs[prKey]?.requestedReviewers ?? [];
+      const gone = new Set((patch.removeReviewers ?? []).map((x) => x.toLowerCase()));
+      known.requestedReviewers = [...new Set([...cur.filter((x) => !gone.has(x.toLowerCase())), ...(patch.reviewers ?? [])])];
+    }
+    if (patch.assignees) {
+      const res = await c.setAssignees(r.owner, r.repo, r.number, patch.assignees) as { assignees?: { login: string }[] } | null;
+      known.assignees = res?.assignees ? res.assignees.map((a) => a.login) : patch.assignees;
+    }
+    const cur = useApp.getState().prs[prKey];
+    if (cur && Object.keys(known).length) storeSnapshots([{ ...cur, ...known }]); // show the change right away
+    await enrichments.get(prKey)?.catch(() => undefined); // a refresh that started before the write has old data
+    return loadEnrichedPR(prKey, known);
   });
 }
 

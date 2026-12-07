@@ -34,6 +34,17 @@ describe("GitHubClient", () => {
     await expect(dead.request("GET", "/user")).rejects.toMatchObject({ status: 401 });
   });
 
+  it("tells renewToken which token the failed request used", async () => {
+    const used: string[] = [];
+    const c = new GitHubClient({
+      token: "old",
+      fetch: async (_u, init) => (init?.headers as Record<string, string>).Authorization === "Bearer new" ? res(200) : res(401),
+      renewToken: async (t) => { used.push(t); return "new"; },
+    });
+    await c.request("GET", "/user");
+    expect(used).toEqual(["old"]);
+  });
+
   it("shares one renewal between concurrent 401s", async () => {
     let renewals = 0;
     const c = new GitHubClient({

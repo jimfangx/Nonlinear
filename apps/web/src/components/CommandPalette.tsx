@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toggledTheme } from "../lib/theme";
 import { useLocation, useNavigate } from "react-router-dom";
 import { parsePRRef, prKey } from "@nonlinear/core";
 import { useApp } from "../lib/store";
@@ -75,7 +76,7 @@ export function CommandPalette() {
       ...(isDesktop() ? [{ id: "devtools", label: "Open developer tools", run: () => {
         void invoke("open_devtools").catch((error) => st.toast("error", String(error)));
       } }] : []),
-      { id: "theme", label: "Toggle theme", run: () => st.setSettings({ theme: st.settings_().theme === "dark" ? "light" : "dark" }) },
+      { id: "theme", label: "Toggle theme", run: () => st.setSettings({ theme: toggledTheme(st.settings_().theme) }) },
     ];
     for (const v of Object.values(st.views)) base.push({ id: `view:${v.id}`, label: `View: ${v.name}`, hint: `${v.repos.length} repos`, run: () => nav(`/inbox/${v.id}`) });
     for (const r of Object.values(st.releases)) base.push({ id: `rel:${r.id}`, label: `Release: ${r.name}`, hint: r.state, run: () => nav(`/releases/${r.id}`) });

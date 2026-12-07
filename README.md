@@ -91,10 +91,14 @@ Bring your own API key, or use a local **Claude Code** or **Codex CLI** install.
 
 ## Install
 
-### macOS app
-Download the latest `.dmg` (currently **0.1.17**) from [Releases](https://github.com/jimfangx/Nonlinear/releases), then drag **Nonlinear** into Applications.
+### Desktop app (macOS, Linux, Windows)
+Download the latest build (currently **0.1.18**) from [Releases](https://github.com/jimfangx/Nonlinear/releases):
 
-> Current builds are Apple Silicon only and ad-hoc signed. The first time you open the app, right-click it and choose **Open**.
+- **macOS** (Apple Silicon): the `.dmg`; drag **Nonlinear** into Applications.
+- **Linux**: the `.AppImage`, `.deb` or `.rpm`.
+- **Windows**: the `.msi` or `-setup.exe` installer.
+
+> Builds are unsigned. On macOS, right-click the app and choose **Open** the first time; on Windows, choose **More info → Run anyway** if SmartScreen warns.
 
 The desktop app adds local Git, SQLite storage, the OS keychain, LSP integration, partial repo mirrors and SSH offload.
 
@@ -189,7 +193,9 @@ Then in the app open **Settings → Nonlinear Cloud → Advanced**, enter `http:
 
 To sign in with real GitHub accounts locally instead, create a separate OAuth App with the callback `http://localhost:8787/auth/github/callback` and switch to option 2 in `.dev.vars`.
 
-### Building the macOS installer
+### Building installers
+
+Pushing a version tag (e.g. `0.1.18`) runs `.github/workflows/release.yml`, which builds macOS, Linux and Windows installers and attaches them to the GitHub release. To build the macOS installer locally:
 
 ```sh
 npm ci

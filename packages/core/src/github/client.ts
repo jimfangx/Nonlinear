@@ -36,8 +36,8 @@ export interface ClientOptions {
   publicOnly?: boolean;
   /** Reports the core REST budget only (search and GraphQL have their own, smaller limits). */
   onRateLimit?: (r: RateLimit) => void;
-  /** Called once on a 401: return a new token to retry with, or null to give up. */
-  renewToken?: () => Promise<string | null>;
+  /** Called once on a 401 with the token that request used: return a new token to retry with, or null to give up. */
+  renewToken?: (used: string) => Promise<string | null>;
   /** ETag cache for conditional requests */
   cache?: Map<string, { etag: string; body: unknown }>;
 }
@@ -66,7 +66,7 @@ export class GitHubClient {
   private async renewed(used: string | null | undefined): Promise<boolean> {
     if (!this.o.renewToken || !used) return false;
     if (this.o.token && this.o.token !== used) return true;
-    this.renewing ??= this.o.renewToken().catch(() => null).finally(() => (this.renewing = null));
+    this.renewing ??= this.o.renewToken(used).catch(() => null).finally(() => (this.renewing = null));
     const next = await this.renewing;
     if (next && next !== this.o.token) this.o.token = next;
     return !!this.o.token && this.o.token !== used;
@@ -279,6 +279,15 @@ export class GitHubClient {
     return this.request("POST", `/repos/${enc(owner)}/${enc(repo)}/pulls/${n}/requested_reviewers`, { reviewers, team_reviewers });
   }
 
+  removeRequestedReviewers(owner: string, repo: string, n: number, reviewers: string[], team_reviewers: string[] = []): Promise<unknown> {
+    return this.request("DELETE", `/repos/${enc(owner)}/${enc(repo)}/pulls/${n}/requested_reviewers`, { reviewers, team_reviewers });
+  }
+
+  /** Replace the assignees of an issue or PR (GitHub silently drops logins that can't be assigned). */
+  setAssignees(owner: string, repo: string, n: number, assignees: string[]): Promise<unknown> {
+    return this.request("PATCH", `/repos/${enc(owner)}/${enc(repo)}/issues/${n}`, { assignees });
+  }
+
   createIssueComment(owner: string, repo: string, n: number, body: string): Promise<RawIssueComment> {
     return this.request("POST", `/repos/${enc(owner)}/${enc(repo)}/issues/${n}/comments`, { body });
   }
@@ -291,6 +300,31 @@ export class GitHubClient {
     r: { commit_id: string; event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; comments?: { path: string; line: number; side: "LEFT" | "RIGHT"; start_line?: number; start_side?: "LEFT" | "RIGHT"; body: string }[] },
   ): Promise<RawReview> {
     return this.request("POST", `/repos/${enc(owner)}/${enc(repo)}/pulls/${n}/reviews`, r);
+  }
+
+  /** Edit a PR conversation comment (GitHub allows the author, and maintainers with write access). */
+  updateIssueComment(owner: string, repo: string, commentId: number, body: string): Promise<RawIssueComment> {
+    return this.request("PATCH", `/repos/${enc(owner)}/${enc(repo)}/issues/comments/${commentId}`, { body });
+  }
+
+  /** Edit an inline review comment. */
+  updateReviewComment(owner: string, repo: string, commentId: number, body: string): Promise<RawReviewComment> {
+    return this.request("PATCH", `/repos/${enc(owner)}/${enc(repo)}/pulls/comments/${commentId}`, { body });
+  }
+
+  /** Delete a PR conversation comment. */
+  deleteIssueComment(owner: string, repo: string, commentId: number): Promise<unknown> {
+    return this.request("DELETE", `/repos/${enc(owner)}/${enc(repo)}/issues/comments/${commentId}`);
+  }
+
+  /** Delete an inline review comment. */
+  deleteReviewComment(owner: string, repo: string, commentId: number): Promise<unknown> {
+    return this.request("DELETE", `/repos/${enc(owner)}/${enc(repo)}/pulls/comments/${commentId}`);
+  }
+
+  /** Edit a submitted review's summary text. */
+  updateReview(owner: string, repo: string, n: number, reviewId: number, body: string): Promise<RawReview> {
+    return this.request("PUT", `/repos/${enc(owner)}/${enc(repo)}/pulls/${n}/reviews/${reviewId}`, { body });
   }
 
   replyToReviewComment(owner: string, repo: string, n: number, commentId: number, body: string): Promise<RawReviewComment> {

@@ -20,6 +20,8 @@ import { SafeModeControl } from "./components/SafeMode";
 import { ThemeLayer } from "./components/ThemeLayer";
 import { githubAvatarUrl, refreshGitHubAvatar } from "./lib/github";
 import { startSyncLoop } from "./lib/sync";
+import { startPRWatch } from "./lib/prWatch";
+import { toggledTheme } from "./lib/theme";
 
 const UI_ZOOM_LEVELS = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
@@ -111,6 +113,7 @@ function Shell() {
     else el.setAttribute("data-theme", settings.theme);
   }, [settings.theme]);
   useEffect(() => startSyncLoop(), []);
+  useEffect(() => startPRWatch(), []);
   return (
     <div className={`app ${sidebar ? "" : "sidebar-hidden"}`}
       onContextMenu={(e) => {
@@ -301,8 +304,8 @@ function TopBar({ sidebar, onToggleSidebar }: { sidebar: boolean; onToggleSideba
       <button
         className="btn ghost sm"
         aria-label="Toggle theme"
-        onClick={() => setSettings({ theme: s.theme === "system" ? "dark" : s.theme === "dark" ? "light" : "system" })}
-        title={`Theme: ${s.theme}`}
+        onClick={() => setSettings({ theme: toggledTheme(s.theme) })}
+        title={`Switch to ${toggledTheme(s.theme)} mode`}
       >
         <NavIcon name="moon" />
       </button>

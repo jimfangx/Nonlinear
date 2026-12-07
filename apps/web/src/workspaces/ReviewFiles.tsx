@@ -45,7 +45,8 @@ import {
 } from "@nonlinear/core";
 import { useApp, useSettings, type DraftComment } from "../lib/store";
 import { fileSectionOf, loadInlineComments, fileState, saveFileState, gitlinkShas, type LoadedDiff } from "../lib/review";
-import { githubApi, describeError, signalReviewStart } from "../lib/github";
+import { githubApi, describeError, signalReviewStart, cachedCapabilities, deferredNotice, editComment, deleteComment, WriteBlocked } from "../lib/github";
+import { EditBox } from "../components/EditBox";
 import { aiAllowedFor, latestSummary, summarize } from "../lib/ai";
 import { renderMarkdown } from "../lib/markdown";
 import { isDesktop, desktop, invoke } from "../lib/platform";
@@ -79,13 +80,23 @@ type FileView = "list" | "tree";
 
 export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: { pr: PRSnapshot; diff: LoadedDiff; refreshComments: number; focusSearch?: boolean; onAsk: (target: AskTarget) => void }) {
   const [comments, setComments] = useState<RawReviewComment[]>([]);
+  const [editedAt, setEditedAt] = useState(0);
   useEffect(() => {
     let active = true;
-    void loadInlineComments(pr, refreshComments).then((items) => {
+    void loadInlineComments(pr, Math.max(refreshComments, editedAt)).then((items) => {
       if (active) setComments(items);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [pr.key, pr.headSha, refreshComments]);
+  }, [pr.key, pr.headSha, refreshComments, editedAt]);
+  /** After editing a comment on GitHub: show the new text now, refetch so the cache catches up. */
+  const commentEdited = (id: number, body: string) => {
+    setComments((list) => list.map((c) => (c.id === id ? { ...c, body } : c)));
+    setEditedAt(Date.now());
+  };
+  const commentDeleted = (id: number) => {
+    setComments((list) => list.filter((c) => c.id !== id));
+    setEditedAt(Date.now());
+  };
   const reviews = useApp((s) => s.reviews[pr.key]);
   const [selectedPath, setSelectedPath] = useState(() => localStorage.getItem(`nl:review-file:${pr.key}`) ?? "");
   const notePaths = useApp(useShallow((s) => Object.values(s.notes).filter((note) => note.prKey === pr.key && note.anchor).map((note) => note.anchor!.path)));
@@ -257,7 +268,7 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
         </div>
       </div>
       <Split id="review-symbols" vertical initial={0.68} min={0.2} showSecond={!!symbol}>
-        {f ? <FilePane key={`${f.path}:${pr.headSha}`} pr={pr} diff={diff} file={f} comments={comments} onAsk={onAsk} layout={layout} setLayout={setLayout} mode={mode} setMode={(m) => { setMode(m); localStorage.setItem("nl:diffmode", m); }}
+        {f ? <FilePane key={`${f.path}:${pr.headSha}`} pr={pr} diff={diff} file={f} comments={comments} onCommentEdited={commentEdited} onCommentDeleted={commentDeleted} onAsk={onAsk} layout={layout} setLayout={setLayout} mode={mode} setMode={(m) => { setMode(m); localStorage.setItem("nl:diffmode", m); }}
           find={find} setFind={setFind} pendingFind={pendingFind?.path === f.path ? pendingFind.at : null} clearPendingFind={() => setPendingFind(null)} onFindEdge={findEdge}
           allMatches={showCounts ? totalAll : null}
           reveal={reveal?.path === f.path ? reveal : null}
@@ -270,8 +281,8 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
   );
 }
 
-function FilePane({ pr, diff, file, comments, layout, setLayout, mode, setMode, onAsk, find, setFind, pendingFind, clearPendingFind, onFindEdge, allMatches, reveal, onSymbol }: {
-  pr: PRSnapshot; diff: LoadedDiff; file: DiffFileEntry; comments: RawReviewComment[]; layout: DiffCodeLayout; setLayout: (layout: DiffCodeLayout) => void; mode: DiffMode; setMode: (m: DiffMode) => void; onAsk: (target: AskTarget) => void;
+function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted, layout, setLayout, mode, setMode, onAsk, find, setFind, pendingFind, clearPendingFind, onFindEdge, allMatches, reveal, onSymbol }: {
+  pr: PRSnapshot; diff: LoadedDiff; file: DiffFileEntry; comments: RawReviewComment[]; onCommentEdited: (id: number, body: string) => void; onCommentDeleted: (id: number) => void; layout: DiffCodeLayout; setLayout: (layout: DiffCodeLayout) => void; mode: DiffMode; setMode: (m: DiffMode) => void; onAsk: (target: AskTarget) => void;
   find: FindState; setFind: React.Dispatch<React.SetStateAction<FindState>>; pendingFind: "first" | "last" | null; clearPendingFind: () => void; onFindEdge: (dir: 1 | -1) => boolean; allMatches: number | null;
   reveal: { ri: number; n: number } | null;
   onSymbol: (name: string, origin: SymbolRequest["origin"], mode: SymbolRequest["mode"]) => void;
@@ -348,8 +359,48 @@ function FilePane({ pr, diff, file, comments, layout, setLayout, mode, setMode, 
   const [showComments, setShowComments] = useState(() => localStorage.getItem("nl:inline-comments") !== "false");
   const [showRail, setShowRail] = useState(() => localStorage.getItem("nl:review-notes-pane") === "true");
   const [closedAnnotations, setClosedAnnotations] = useState<Set<string>>(() => new Set());
-  const annotation = (id: string, label: string, body: string, url?: string, actions?: React.ReactNode) =>
-    <details key={id} className="panel inline-annotation" open={!closedAnnotations.has(id)} onToggle={(e) => {
+  // Editing an annotation in place (draft or posted GitHub comment).
+  const me = useSettings().me?.toLowerCase() ?? null;
+  const canComment = cachedCapabilities(`${pr.owner}/${pr.repo}`.toLowerCase()).has("can-review");
+  const [editingAnn, setEditingAnn] = useState<string | null>(null);
+  const [savingAnn, setSavingAnn] = useState(false);
+  const saveEdit = async (fn: () => Promise<void>) => {
+    setSavingAnn(true);
+    try {
+      await fn();
+      setEditingAnn(null);
+    } catch (e) {
+      toast("error", e instanceof WriteBlocked ? e.message : describeError(e));
+    } finally {
+      setSavingAnn(false);
+    }
+  };
+  const editGitHubComment = (c: RawReviewComment, body: string) => saveEdit(async () => {
+    const res = await editComment(pr.key, { target: "review-comment", id: c.id, body, before: c.body });
+    const notice = deferredNotice(res, "Comment edit");
+    if (notice) toast("warn", notice);
+    else {
+      onCommentEdited(c.id, body);
+      toast("success", "Comment updated on GitHub");
+    }
+  });
+  const deleteGitHubComment = async (c: RawReviewComment) => {
+    try {
+      const res = await deleteComment(pr.key, { target: "review-comment", id: c.id, body: c.body });
+      const notice = deferredNotice(res, "Comment deletion");
+      if (notice) toast("warn", notice);
+      else {
+        onCommentDeleted(c.id);
+        toast("success", "Comment deleted on GitHub");
+      }
+    } catch (e) {
+      toast("error", e instanceof WriteBlocked ? e.message : describeError(e));
+    }
+  };
+  const editButton = (id: string, what: string) =>
+    <button type="button" className="btn ghost sm" onClick={() => setEditingAnn(id)} aria-label={`Edit ${what}`} title={`Edit ${what}`}><NavIcon name="pencil" /></button>;
+  const annotation = (id: string, label: string, body: string, url?: string, actions?: React.ReactNode, edit?: { save: (body: string) => void; label: string; note?: string }) =>
+    <details key={id} className="panel inline-annotation" open={!closedAnnotations.has(id) || editingAnn === id} onToggle={(e) => {
       const open = e.currentTarget.open;
       setClosedAnnotations((previous) => {
         if (open === !previous.has(id)) return previous;
@@ -358,8 +409,11 @@ function FilePane({ pr, diff, file, comments, layout, setLayout, mode, setMode, 
         else next.add(id);
         return next;
       });
-    }}><summary>{label}</summary>{actions && <div className="annotation-actions">{actions}</div>}
-      <div>{body}</div>{url && <a href={url} target="_blank" rel="noreferrer">View on GitHub ↗</a>}</details>;
+    }}><summary>{label}</summary>{(actions || edit) && editingAnn !== id && <div className="annotation-actions">{edit && editButton(id, edit.label)}{actions}</div>}
+      {editingAnn === id && edit
+        ? <EditBox initial={body} label={`Edit ${edit.label}`} busy={savingAnn} note={edit.note} onSave={edit.save} onCancel={() => setEditingAnn(null)} />
+        : <div>{body}</div>}
+      {url && editingAnn !== id && <a href={url} target="_blank" rel="noreferrer">View on GitHub ↗</a>}</details>;
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector(".overlay:not([inert]), #workspace-content[inert]")) {
@@ -665,10 +719,14 @@ function FilePane({ pr, diff, file, comments, layout, setLayout, mode, setMode, 
   if (showComments) {
     for (const d of drafts) if (d.headSha === pr.headSha) {
       annotate(lineIndex(d.line, d.side), annotation(d.id, `Draft GitHub comment · ${d.startLine ? d.startLine + "–" : ""}${d.line}`, d.body, undefined,
-        <button type="button" className="btn ghost sm" onClick={() => useApp.getState().remove("drafts", d.id)} aria-label="Discard draft comment"><NavIcon name="close" /></button>));
+        <button type="button" className="btn ghost sm" onClick={() => useApp.getState().remove("drafts", d.id)} aria-label="Discard draft comment"><NavIcon name="close" /></button>,
+        { label: "draft comment", note: "Not on GitHub yet: sent when you submit the review.", save: (body) => { put("drafts", d.id, { ...d, body }); setEditingAnn(null); } }));
     }
     for (const c of comments) if (c.path === file.path && c.line != null) {
-      annotate(lineIndex(c.line, c.side), annotation(`github:${c.id}`, `${c.user?.login ?? "GitHub"} · line ${c.start_line ? c.start_line + "–" : ""}${c.line}`, c.body, c.html_url));
+      const mine = !!me && c.user?.login?.toLowerCase() === me && canComment;
+      annotate(lineIndex(c.line, c.side), annotation(`github:${c.id}`, `${c.user?.login ?? "GitHub"} · line ${c.start_line ? c.start_line + "–" : ""}${c.line}`, c.body, c.html_url,
+        mine ? <button type="button" className="btn ghost sm" onClick={() => void deleteGitHubComment(c)} aria-label="Delete your GitHub comment" title="Delete on GitHub"><NavIcon name="trash" /></button> : undefined,
+        mine ? { label: "your GitHub comment", note: "Updates the comment on GitHub (visible to everyone).", save: (body) => void editGitHubComment(c, body) } : undefined));
     }
   }
   if (composer && selection) {
@@ -921,6 +979,8 @@ function FileSummary({ pr, file, section }: { pr: PRSnapshot; file: DiffFileEntr
 
 function NotesRail({ pr, file, notes, drafts }: { pr: PRSnapshot; file: DiffFileEntry; notes: PrivateNote[]; drafts: DraftComment[] }) {
   const remove = useApp((s) => s.remove);
+  const put = useApp((s) => s.put);
+  const [editing, setEditing] = useState<string | null>(null);
   const orphaned = useApp(useShallow((s) => Object.values(s.notes).filter((n) => n.prKey === pr.key && n.orphaned)));
 
   return (
@@ -942,10 +1002,15 @@ function NotesRail({ pr, file, notes, drafts }: { pr: PRSnapshot; file: DiffFile
             {d.side} line {d.startLine ? `${d.startLine}–` : ""}
             {d.line} {d.headSha !== pr.headSha && <span className="chip warn">obsolete revision</span>}
           </div>
-          <div>{d.body}</div>
-          <button className="btn ghost sm" onClick={() => remove("drafts", d.id)}>
-            discard
-          </button>
+          {editing === d.id
+            ? <EditBox initial={d.body} label="Edit draft comment" onSave={(body) => { put("drafts", d.id, { ...d, body }); setEditing(null); }} onCancel={() => setEditing(null)} />
+            : <>
+              <div>{d.body}</div>
+              <div className="row">
+                <button className="btn ghost sm" onClick={() => setEditing(d.id)}>edit</button>
+                <button className="btn ghost sm" onClick={() => remove("drafts", d.id)}>discard</button>
+              </div>
+            </>}
         </div>
       ))}
       {orphaned.length > 0 && <h3 className="h3">Orphaned notes</h3>}

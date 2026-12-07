@@ -262,6 +262,141 @@ await step("graph", async () => {
   await shot("graph");
 });
 
+// ---- Editing GitHub comments: drafts, posted comments, review summaries, safe-mode staged text ----
+await step("comment editing", async () => {
+  const api = (p) => fetch(`${MOCK}/repos/ucb-bar/chipyard${p}`).then((r) => r.json());
+  /** Poll the mock until `ok(list)` holds (a save finishes shortly after the UI updates). */
+  const until = async (p, ok) => { let list = []; for (let i = 0; i < 25 && !ok(list); i++) { list = await api(p); if (!ok(list)) await page.waitForTimeout(200); } return list; };
+  await page.goto(`${APP}/#/pr/ucb-bar/chipyard/789/files`);
+  await page.locator(".rail").waitFor({ timeout: 10000 });
+  // Draft inline comment, edited before submitting.
+  await page.locator(".dl .no").nth(2).click();
+  await page.keyboard.press("c");
+  await page.getByRole("textbox", { name: "Draft GitHub comment" }).fill("Typo in this lne");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(".diff-annotation details", { hasText: "Typo in this lne" }).getByRole("button", { name: "Edit draft comment" }).click();
+  await page.getByRole("textbox", { name: "Edit draft comment" }).fill("Typo in this lin");
+  await page.keyboard.press("Meta+Enter");
+  check("Edit: draft comment edited before submitting", (await page.locator(".diff-annotation details", { hasText: "Typo in this lin" }).count()) === 1);
+  // Submit it with a summary (editing the draft once more in the submit dialog), then edit both on GitHub.
+  await page.getByRole("button", { name: /Submit review \(1\)/ }).click();
+  await page.locator(".modal").getByRole("button", { name: /Edit draft on/ }).click();
+  await page.locator(".modal").getByRole("textbox", { name: "Edit draft comment" }).fill("Typo in this line");
+  await page.locator(".modal").getByRole("button", { name: "Save", exact: true }).click();
+  check("Edit: draft editable in the submit dialog", (await page.locator(".modal .panel", { hasText: "Typo in this line" }).count()) === 1);
+  await page.locator(".modal textarea").first().fill("Two nits");
+  await page.getByRole("button", { name: "Submit to GitHub" }).click();
+  await page.getByText("Review submitted to GitHub").waitFor({ timeout: 10000 });
+  await page.reload();
+  await page.locator(".rail").waitFor({ timeout: 10000 });
+  const posted = page.locator(".diff-annotation details", { hasText: "Typo in this line" });
+  await posted.getByRole("button", { name: "Edit your GitHub comment" }).click();
+  await page.getByRole("textbox", { name: "Edit your GitHub comment" }).fill("Typo in this line (fixed wording)");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Comment updated on GitHub").first().waitFor({ timeout: 10000 });
+  const inline = await until("/pulls/789/comments", (l) => l.some((c) => c.body === "Typo in this line (fixed wording)"));
+  check("Edit: posted inline comment updated on GitHub", inline.some((c) => c.body === "Typo in this line (fixed wording)"));
+  await page.goto(`${APP}/#/pr/ucb-bar/chipyard/789/conversation`);
+  const summary = page.locator(".panel", { hasText: "Two nits" }).first();
+  await summary.getByRole("button", { name: "Edit your review summary" }).click();
+  await page.getByRole("textbox", { name: "Edit your review summary" }).fill("Two nits, otherwise good");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Two nits, otherwise good").waitFor({ timeout: 10000 });
+  const rvs = await until("/pulls/789/reviews", (l) => l.some((r) => r.body === "Two nits, otherwise good"));
+  check("Edit: review summary updated on GitHub", rvs.some((r) => r.body === "Two nits, otherwise good"), JSON.stringify(rvs.map((r) => r.body)));
+  // Conversation comment: post, then edit.
+  await page.getByPlaceholder(/Comment on GitHub/).fill("Will merge after CI");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByText("Comment posted to GitHub").waitFor({ timeout: 10000 });
+  await page.locator(".panel", { hasText: "Will merge after CI" }).first().getByRole("button", { name: "Edit your comment" }).click();
+  await page.getByRole("textbox", { name: "Edit your comment" }).fill("Will merge after CI passes");
+  await page.keyboard.press("Meta+Enter");
+  await page.getByText("Will merge after CI passes").waitFor({ timeout: 10000 });
+  const ics = await until("/issues/789/comments", (l) => l.some((c) => c.body === "Will merge after CI passes"));
+  check("Edit: conversation comment updated on GitHub", ics.some((c) => c.body === "Will merge after CI passes"), JSON.stringify(ics));
+  // Delete: the conversation comment and the inline comment.
+  await page.locator(".panel", { hasText: "Will merge after CI passes" }).first().getByRole("button", { name: "Delete your comment" }).click();
+  await page.getByText("Comment deleted on GitHub").first().waitFor({ timeout: 10000 });
+  const afterDelete = await until("/issues/789/comments", (l) => !l.some((c) => c.body === "Will merge after CI passes"));
+  check("Delete: conversation comment deleted on GitHub", !afterDelete.some((c) => c.body === "Will merge after CI passes"));
+  await page.locator(".panel", { hasText: "Typo in this line (fixed wording)" }).first().getByRole("button", { name: "Delete your comment" }).click();
+  const inlineAfter = await until("/pulls/789/comments", (l) => !l.some((c) => c.body.startsWith("Typo in this line")));
+  check("Delete: inline review comment deleted on GitHub", !inlineAfter.some((c) => c.body.startsWith("Typo in this line")));
+  check("Delete: review summary offers edit but not delete", (await page.locator(".panel", { hasText: "Two nits, otherwise good" }).first().getByRole("button", { name: "Delete your comment" }).count()) === 0);
+  // Safe mode: stage a comment, edit it in the review, send it.
+  await page.getByRole("button", { name: /Safe mode off/ }).click();
+  await page.getByPlaceholder(/Comment on GitHub/).fill("Staged first draft");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByRole("button", { name: /Safe mode/ }).first().click();
+  await page.locator(".staged-item").getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("textbox", { name: "Comment text" }).fill("Staged, then edited");
+  await page.locator(".staged-item").getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Send all to GitHub" }).click();
+  await page.getByText(/Sent 1 change/).waitFor({ timeout: 10000 });
+  const conv = await until("/issues/789/comments", (l) => l.some((c) => c.body === "Staged, then edited"));
+  check("Edit: staged comment edited in safe mode, edited text sent", conv.some((c) => c.body === "Staged, then edited") && !conv.some((c) => c.body === "Staged first draft"));
+  await page.getByRole("button", { name: "Leave safe mode" }).click();
+  await shot("comment-editing");
+});
+
+await step("PR details on Review overview", async () => {
+  const pull = () => fetch(`${MOCK}/repos/ucb-bar/chipyard/pulls/789`).then((r) => r.json());
+  const until = async (ok) => { let p = {}; for (let i = 0; i < 25 && !ok(p); i++) { p = await pull(); if (!ok(p)) await page.waitForTimeout(200); } return p; };
+  await page.goto(`${APP}/#/review/ucb-bar/chipyard/789`);
+  await page.getByRole("tab", { name: "Overview" }).or(page.getByRole("button", { name: "Overview", exact: true })).first().click();
+  const details = page.locator('[aria-label="PR details"]');
+  await details.waitFor({ timeout: 10000 });
+  check("Details: overview shows author, reviewers, assignees, labels, milestone, last updated",
+    (await details.textContent()).match(/Author.*Reviewers.*Assignees.*Labels.*Milestone.*Opened.*Last updated/s) !== null);
+  // Milestone
+  await details.getByRole("button", { name: "Edit Milestone" }).click();
+  await page.locator(".modal").getByRole("button", { name: /1\.15\.0/ }).click();
+  await details.getByText("⚑ 1.15.0").waitFor({ timeout: 10000 });
+  check("Details: milestone set from the overview", (await until((p) => p.milestone?.title === "1.15.0")).milestone?.title === "1.15.0");
+  // Assignees
+  await details.getByRole("button", { name: "Edit Assignees" }).click();
+  await page.getByRole("textbox", { name: "Edit assignees" }).fill("maintainer, @alice");
+  await page.keyboard.press("Enter");
+  await details.getByText("@alice").waitFor({ timeout: 10000 });
+  const a = await until((p) => p.assignees?.length === 2);
+  check("Details: assignees set from the overview", a.assignees?.map((x) => x.login).join(",") === "maintainer,alice");
+  // Labels via the repository label picker is optional (mock has no labels endpoint); type them.
+  await details.getByRole("button", { name: "Edit Labels" }).click();
+  await page.getByRole("textbox", { name: "Edit labels" }).fill("bug, needs-review");
+  await page.keyboard.press("Enter");
+  await details.getByText("needs-review").waitFor({ timeout: 10000 });
+  check("Details: labels set from the overview", (await until((p) => p.labels?.length === 2)).labels?.map((l) => l.name).join(",") === "bug,needs-review");
+  // Reviewers: add one, then remove it again
+  await details.getByRole("button", { name: "Edit Reviewers" }).click();
+  const box = page.getByRole("textbox", { name: "Edit reviewers" });
+  await box.fill(`${await box.inputValue()}, carol`.replace(/^, /, ""));
+  await page.keyboard.press("Enter");
+  check("Details: reviewer requested", (await until((p) => p.requested_reviewers?.some((r) => r.login === "carol"))).requested_reviewers?.some((r) => r.login === "carol"));
+  await details.getByRole("button", { name: "Edit Reviewers" }).click();
+  await box.fill((await box.inputValue()).split(",").map((x) => x.trim()).filter((x) => x !== "carol").join(", "));
+  await page.keyboard.press("Enter");
+  check("Details: review request withdrawn", !(await until((p) => !p.requested_reviewers?.some((r) => r.login === "carol"))).requested_reviewers?.some((r) => r.login === "carol"));
+  await shot("pr-details");
+});
+
+await step("comment from the inbox pane", async () => {
+  await page.goto(`${APP}/#/inbox`);
+  await page.getByRole("tab", { name: /All open/ }).click();
+  await page.locator(".list-row", { hasText: "ucb-bar/chipyard#789" }).click();
+  const box = page.getByRole("textbox", { name: "Comment on this PR" });
+  await box.waitFor({ timeout: 10000 });
+  await box.fill("Posted from the inbox");
+  await page.keyboard.press("Escape");
+  check("Inbox comment: Escape keeps the pane and the text", (await box.isVisible()) && (await box.inputValue()) === "Posted from the inbox");
+  await box.focus();
+  await page.keyboard.press("Meta+Enter");
+  await page.locator('[aria-label="GitHub comments"] article', { hasText: "Posted from the inbox" }).waitFor({ timeout: 10000 });
+  const list = await fetch(`${MOCK}/repos/ucb-bar/chipyard/issues/789/comments`).then((r) => r.json());
+  check("Inbox comment: posted to GitHub and shown in the pane", list.some((c) => c.body === "Posted from the inbox"));
+  await shot("inbox-comment");
+});
+
 check("no uncaught page errors", errors.length === 0, errors.join(" | "));
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

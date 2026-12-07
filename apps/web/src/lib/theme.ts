@@ -37,3 +37,14 @@ export function themeCss(id: string, customLight: string, customDark: string): s
 }
 
 export const BACKGROUND_BLOB = "ui:background-image";
+
+/** Light or dark as shown now ("system" resolved against the OS setting). */
+export function effectiveTheme(theme: "system" | "light" | "dark"): "light" | "dark" {
+  if (theme !== "system") return theme;
+  return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+/** The toggle always flips what's on screen in one click; "System" stays available in Settings → Appearance. */
+export function toggledTheme(theme: "system" | "light" | "dark"): "light" | "dark" {
+  return effectiveTheme(theme) === "dark" ? "light" : "dark";
+}

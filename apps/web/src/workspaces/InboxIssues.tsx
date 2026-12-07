@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { IssueSnapshot, RawIssueComment } from "@nonlinear/core";
 import { useApp } from "../lib/store";
-import { cachedCapabilities, deferredNotice, githubApi, guardedWrite } from "../lib/github";
+import { cachedCapabilities, deferredNotice, githubApi, guardedWrite, setMilestoneChecked } from "../lib/github";
 import { renderMarkdown } from "../lib/markdown";
 import { timeAgo } from "../components/ui";
 import { MilestoneModal } from "./PRDetail";
@@ -67,9 +67,10 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const setMilestone = async (milestone: number | null) => {
     const res = await guardedWrite(issue.key, "can-edit-metadata", "milestone", { milestone }, async () => {
       const api = await githubApi();
-      await api.setMilestone(issue.owner, issue.repo, issue.number, milestone);
-      const { isPull: _p, ...fresh } = await api.getIssue(issue.owner, issue.repo, issue.number);
-      useApp.getState().put("issues", fresh.key, fresh);
+      const title = await setMilestoneChecked(api, issue.owner, issue.repo, issue.number, milestone);
+      // Use GitHub's write response: a re-read right after the write can still return the old issue.
+      const cur = useApp.getState().issues[issue.key];
+      if (cur) useApp.getState().put("issues", cur.key, { ...cur, milestone: title });
     });
     return deferredNotice(res, "Milestone");
   };

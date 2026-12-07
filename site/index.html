@@ -42,8 +42,8 @@
   "image": "https://nonlinear.cx/og.png",
   "screenshot": "https://nonlinear.cx/screenshots/review-nav.png",
   "applicationCategory": "DeveloperApplication",
-  "operatingSystem": "macOS, Web",
-  "softwareVersion": "0.1.17",
+  "operatingSystem": "macOS, Linux, Windows, Web",
+  "softwareVersion": "0.1.18",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -75,13 +75,13 @@
 <main>
 <header class="hero">
   <div class="wrap">
-    <a class="eyebrow" href="#releases" style="text-decoration:none"><b>New in 0.1.17</b> Issues in the Inbox <span aria-hidden="true">→</span></a>
+    <a class="eyebrow" href="#releases" style="text-decoration:none"><b>New in 0.1.18</b> Linux and Windows apps <span aria-hidden="true">→</span></a>
     <h1>Ship releases that span <em>dozens of repos</em>.</h1>
     <p class="lede">Nonlinear is the release workbench for maintainers whose work doesn't fit in one repository. Triage PRs, untangle cross-repo dependency chains, pin submodules and review huge diffs, all in one place.</p>
     <div class="ctas">
       <a class="btn btn-primary" href="https://github.com/jimfangx/Nonlinear/releases">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.6 1.1 8.76.73 1.06 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.41 1.2-2.47-.03-.01-2.3-.88-2.32-3.5zM14.2 6.13c.6-.74 1.01-1.75.9-2.77-.87.04-1.93.58-2.55 1.31-.56.64-1.05 1.68-.92 2.67.97.08 1.97-.49 2.57-1.21z"/></svg>
-        Download for macOS
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Download for macOS, Linux &amp; Windows
       </a>
       <a class="btn btn-ghost" href="https://github.com/jimfangx/Nonlinear">View on GitHub</a>
     </div>
@@ -244,11 +244,41 @@
   <div class="wrap">
     <span class="kicker">Release notes</span>
     <h2>What's new.</h2>
-    <p class="sec-lede">The latest releases of the macOS app. Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
+    <p class="sec-lede">The latest releases of the desktop app (macOS, Linux and Windows). Downloads are on the <a href="https://github.com/jimfangx/Nonlinear/releases">GitHub releases page</a>.</p>
     <div class="notes">
 
       <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.17</span><span class="rel-date">November 23, 2026</span><span class="rel-tag">Latest</span></div>
+        <div class="rel-meta"><span class="rel-ver">0.1.18</span><span class="rel-date">December 6, 2026</span><span class="rel-tag">Latest</span></div>
+        <div>
+          <h4>New</h4>
+          <ul>
+            <li><b>Linux and Windows builds</b> alongside macOS, on the GitHub releases page.</li>
+            <li><b>Edit and delete GitHub comments.</b> Change draft comments any time before you click Submit review (including in the submit dialog and in safe mode), edit your posted comments and review summaries, and delete your own comments.</li>
+            <li><b>PR details on the Review tab.</b> The Overview shows reviewers, assignees, labels, milestone and when the PR was opened and last updated, and lets you change them.</li>
+            <li><b>Comment from the PR Inbox.</b> The PR details pane has a comment box under the conversation.</li>
+            <li><b>Notifications for new PRs</b> in the repositories you pick under Settings → Notifications.</li>
+            <li><b>More context for AI chat.</b> Add files, or the whole PR, to a chat. Chats open docked on the right instead of over the code, and always include the PR's GitHub link.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>The Review tab picks up new commits by itself: Files changed updates without reloading.</li>
+            <li>Reviewers: removing a name withdraws the review request. Assignees can be edited, and labels can be picked from the repository's list.</li>
+            <li>If an organization ignores changes from the Nonlinear OAuth app, milestone changes are retried with your fallback personal access token.</li>
+            <li>The PR Inbox remembers which repository groups you collapsed.</li>
+            <li>Board: <kbd>⌘</kbd><kbd>Enter</kbd> saves and closes a card even when no text box is focused.</li>
+            <li>The theme button switches between light and dark in one click.</li>
+          </ul>
+          <h4>Fixed</h4>
+          <ul>
+            <li>“GitHub authentication required or expired” on the Review tab while Settings showed you as connected. A sign-in GitHub no longer accepts now asks you to sign in again.</li>
+            <li>Milestone changes that GitHub didn't apply showed as saved. The picker now stays open with the reason.</li>
+            <li>Unreadable text in light mode with a background image.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="rel">
+        <div class="rel-meta"><span class="rel-ver">0.1.17</span><span class="rel-date">November 23, 2026</span></div>
         <div>
           <h4>New</h4>
           <ul>
@@ -362,9 +392,9 @@
   <div class="wrap">
     <div class="panel">
       <h2>Spend less time on release day.</h2>
-      <p class="sec-lede" style="margin:0 auto 28px">Download the macOS app, or build the web app from source.</p>
+      <p class="sec-lede" style="margin:0 auto 28px">Download the app for macOS, Linux or Windows, or build the web app from source.</p>
       <div class="ctas">
-        <a class="btn btn-primary" href="https://github.com/jimfangx/Nonlinear/releases">Download for macOS</a>
+        <a class="btn btn-primary" href="https://github.com/jimfangx/Nonlinear/releases">Download</a>
         <a class="btn btn-ghost" href="https://github.com/jimfangx/Nonlinear#development">Build from source</a>
       </div>
       <pre class="cmd"><span class="p">$ </span>git clone https://github.com/jimfangx/Nonlinear

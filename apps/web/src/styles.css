@@ -230,6 +230,16 @@ table.grid th { font-weight: 600; color: var(--text-2); font-size: 12px; }
 .dl.del, .dl .del { --diff-line-bg: var(--del-bg); background: var(--diff-line-bg); }
 .dl.hunk { background: var(--hunk-bg); color: var(--text-2); }
 .dl.reviewed { box-shadow: inset 3px 0 0 var(--ok); }
+/* Keyboard line cursor in the Review code pane: a tint and an accent line under the row. */
+.dl.cursor::after, .dl.cursor::before { content: ""; position: absolute; left: 0; right: 0; pointer-events: none; }
+.dl.cursor::before { top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.dl.cursor::after { bottom: 0; height: 2px; background: var(--accent); }
+.dl.cursor.idle::before { background: none; }
+.dl.cursor.idle::after { height: 1px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* The Review pane that j/k act on (Tab switches). */
+[data-review-pane] { outline: none; }
+[data-review-pane].pane-active { box-shadow: inset 0 2px 0 var(--accent); }
+.review-file-list[data-review-pane].pane-active { box-shadow: inset 0 2px 0 var(--accent), inset -6px 0 8px -8px rgb(0 0 0 / 25%); }
 .dl.flagged { box-shadow: inset 3px 0 0 var(--warn); }
 .dl.stale { box-shadow: inset 3px 0 0 var(--err); }
 .dl.sel:not(.split-line),

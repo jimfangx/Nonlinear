@@ -67,6 +67,12 @@ export interface FileDiffProps {
   find?: { byRow: Map<number, [number, number][]>; current: { ri: number; col: number } | null } | null;
   /** scroll a review row into the middle of the view (bump `n` to repeat) */
   reveal?: { ri: number; n: number } | null;
+  /** keyboard line cursor (a review row); its row gets a marker line and is kept in view */
+  cursor?: number | null;
+  /** the code pane has keyboard focus: draw the cursor at full strength */
+  cursorActive?: boolean;
+  /** asked for when the pane becomes active with no cursor: the first row in view */
+  onCursorInit?: (ri: number) => void;
   /** click on a code cell (used for Cmd/Ctrl+click go-to-definition) */
   onCodeClick?: (event: React.MouseEvent, ri: number, line: DiffLine, side?: DiffSide) => void;
 }
@@ -202,6 +208,31 @@ export function FileDiff(props: FileDiffProps) {
       }
     }));
   }, [props.reveal?.n, virt]);
+  // Keyboard cursor: start it at the first row in view, and keep it in view as it moves.
+  const rowHas = (row: Row | undefined, ri: number) => row?.t === "line" ? row.ri === ri : row?.t === "split" && row.ri.includes(ri);
+  useEffect(() => {
+    if (!props.cursorActive || props.cursor != null || !props.onCursorInit) return;
+    const el = parentRef.current;
+    const top = el?.scrollTop ?? 0;
+    const item = virt.getVirtualItems().find((vi) => vi.start >= top - 1 && (latestRows.current[vi.index]?.t === "line" || latestRows.current[vi.index]?.t === "split"));
+    const row = item ? latestRows.current[item.index] : latestRows.current.find((r) => r.t === "line" || r.t === "split");
+    if (row?.t === "line") props.onCursorInit(row.ri);
+    else if (row?.t === "split") props.onCursorInit(Math.min(...row.ri));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cursorActive, props.cursor]);
+  useEffect(() => {
+    const ri = props.cursor;
+    if (ri == null) return;
+    const index = latestRows.current.findIndex((row) => rowHas(row, ri));
+    const el = parentRef.current;
+    const item = virt.measurementsCache[index];
+    if (index < 0 || !el) return;
+    const margin = 3 * LINE_HEIGHT;
+    if (!item || item.start < el.scrollTop + margin || item.end > el.scrollTop + el.clientHeight - margin) virt.scrollToIndex(index, { align: "center" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cursor, virt]);
+  const cursorClass = (row: Row) => props.cursor != null && rowHas(row, props.cursor) ? (props.cursorActive ? "cursor" : "cursor idle") : "";
+
   useLayoutEffect(() => {
     virt.measure();
     for (const row of parentRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? []) virt.measureElement(row);
@@ -423,7 +454,7 @@ export function FileDiff(props: FileDiffProps) {
               const l = r.line;
               const cls = l.kind === "add" ? "add" : l.kind === "del" ? "del" : "";
               return (
-                <div key={vi.key} {...measure} style={style} className={`dl ${cls} ${reviewedAt(r.ri)} ${selected(r.ri) ? "sel" : ""}`} onContextMenu={(e) => onLineContext?.(e, r.ri, l)}>
+                <div key={vi.key} {...measure} style={style} className={`dl ${cls} ${reviewedAt(r.ri)} ${selected(r.ri) ? "sel" : ""} ${cursorClass(r)}`} onContextMenu={(e) => onLineContext?.(e, r.ri, l)}>
                   <span className="no" {...gutter(l, r.ri, "LEFT")}>
                     {l.oldNo ?? ""}
                   </span>
@@ -443,7 +474,7 @@ export function FileDiff(props: FileDiffProps) {
             const leftSelected = props.selectionSide !== "RIGHT" && !!left && selected(r.ri[0]!);
             const rightSelected = props.selectionSide !== "LEFT" && !!right && selected(r.ri[r.ri.length - 1]!);
             return (
-              <div key={vi.key} {...measure} style={style} className={`dl split-line ${rc} ${leftSelected || rightSelected ? "sel" : ""}`}
+              <div key={vi.key} {...measure} style={style} className={`dl split-line ${rc} ${leftSelected || rightSelected ? "sel" : ""} ${cursorClass(r)}`}
                 data-selected-left={leftSelected || undefined} data-selected-right={rightSelected || undefined}
                 onContextMenu={(e) => {
                 const cell = e.target instanceof Element ? e.target.closest(".dl > span") : null;

@@ -281,6 +281,26 @@ export async function refreshRepos(repos: string[], onProgress?: (p: RefreshProg
     return s;
   });
   storeSnapshots(snaps);
+  // A PR cached as open that the open list no longer returns was merged or closed since we last
+  // looked (or fell past the page limit): fetch it once so it leaves "Needs my review" and the
+  // other open-only categories instead of lingering there.
+  if (state === "open") {
+    const listed = new Set(snaps.map((s) => s.key));
+    const okRepos = new Set(repos.filter((_, i) => !(lists[i] instanceof Error)).map((r) => r.toLowerCase()));
+    const vanished = Object.values(useApp.getState().prs)
+      .filter((p) => p.state === "open" && !listed.has(p.key) && okRepos.has(`${p.owner}/${p.repo}`.toLowerCase()))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, c.authenticated ? 40 : 5);
+    await pool(vanished, 6, async (p) => {
+      try {
+        const pull = await c.getPull(p.owner, p.repo, p.number);
+        const s = toSnapshot(pull);
+        storeSnapshots([{ ...s, reviews: p.reviews, reviewDecision: p.reviewDecision, ci: p.ci }]);
+      } catch (e) {
+        prog.errors.push(`${p.key}: ${describeError(e)}`);
+      }
+    });
+  }
   // Enrich the most recently updated PRs within a fixed request budget.
   const needs = snaps.filter((s) => s.reviewDecision === "unknown" || s.ci === "unknown");
   const remaining = useApp.getState().rateLimit?.remaining;

@@ -177,7 +177,8 @@ function Shell() {
       <CommandPalette />
       <Modal open={shortcuts} title="Keyboard shortcuts" onClose={closeShortcuts}>
         <dl className="shortcut-list">
-          {Object.entries(SHORTCUTS).map(([action, label]) => <div key={action}><dt>{label}</dt><dd><kbd className="kbd">{keyLabel(action)}</kbd></dd></div>)}
+          {Object.entries(SHORTCUTS).filter(([action]) => keyLabel(action)).map(([action, label]) => <div key={action}><dt>{label}</dt><dd><kbd className="kbd">{keyLabel(action)}</kbd></dd></div>)}
+          <div><dt>Review: switch j/k between the file list and the code</dt><dd><kbd className="kbd">Tab</kbd></dd></div>
           <div><dt>Pan timeline</dt><dd><kbd className="kbd">← / → or H / L</kbd></dd></div>
           <div><dt>Scroll timeline rows</dt><dd><kbd className="kbd">↑ / ↓</kbd></dd></div>
           <div><dt>Select next or previous submodule</dt><dd><kbd className="kbd">J / K</kbd></dd></div>
@@ -186,7 +187,7 @@ function Shell() {
           <div><dt>Go to definition / references (review code)</dt><dd><kbd className="kbd">{/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"} + click identifier</kbd></dd></div>
           <div><dt>Symbol actions (review code)</dt><dd><kbd className="kbd">Right-click identifier</kbd></dd></div>
           <div><dt>Definition / references of selected word</dt><dd><kbd className="kbd">F12 / ⇧F12</kbd></dd></div>
-          <div><dt>Find in code (after clicking the diff)</dt><dd><kbd className="kbd">{/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"}F</kbd></dd></div>
+          <div><dt>Find in code (after clicking the diff, or / in the code pane)</dt><dd><kbd className="kbd">{/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"}F</kbd></dd></div>
           <div><dt>Next / previous match</dt><dd><kbd className="kbd">↵ / ⇧↵ or {/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"}G / ⇧{/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"}G</kbd></dd></div>
         </dl>
         <StatusLegend />
@@ -214,10 +215,11 @@ function focusWorkspaceInput(kind: "search" | "entry") {
 }
 
 const SHORTCUTS = {
-  palette: "Command palette", find: "Focus search", sidebar: "Toggle navigation sidebar", diffSidebar: "Toggle diff file list", entry: "Focus entry box", newCard: "New board card", settings: "Settings", shortcuts: "Keyboard shortcuts",
-  historyBack: "Back", historyForward: "Forward", next: "Next pull request", prev: "Previous pull request",
+  palette: "Command palette", find: "Focus search", sidebar: "Toggle navigation sidebar", diffSidebar: "Toggle diff file list", entry: "Focus entry box (Review files: search, same as ⌘F)", newCard: "New board card", settings: "Settings", shortcuts: "Keyboard shortcuts",
+  historyBack: "Back", historyForward: "Forward", next: "Next pull request (Inbox); next file or line (Review)", prev: "Previous pull request (Inbox); previous file or line (Review)",
   chainPrev: "Previous PR in chain", chainNext: "Next PR in chain",
-  nextHunk: "Next hunk", prevHunk: "Previous hunk", markReviewed: "Mark lines reviewed",
+  nextHunk: "Next hunk", prevHunk: "Previous hunk", markReviewed: "Mark selected lines reviewed",
+  markFileReviewed: "Mark file reviewed and go to the next unreviewed file", nextUnreviewed: "Next unreviewed file", prevUnreviewed: "Previous unreviewed file", postpone: "Come back to this file later", prevFile: "Review: previous file (from the code pane)", nextFile: "Review: next file (from the code pane)", frontierToCursor: "Review up to the cursor line (moves the review bar there)", top: "Review: first file or line (in the active pane)", bottom: "Review: last file or line (in the active pane)", gotoLine: "Review: go to line number (type it, then ↵)",
   flag: "Flag for later", comment: "Draft a comment", impact: "Impact graph",
 };
 

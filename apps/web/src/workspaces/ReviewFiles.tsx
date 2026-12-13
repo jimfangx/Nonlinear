@@ -44,14 +44,14 @@ import {
   toSplitRows,
 } from "@nonlinear/core";
 import { useApp, useSettings, type DraftComment } from "../lib/store";
-import { fileSectionOf, loadInlineComments, fileState, saveFileState, gitlinkShas, type LoadedDiff } from "../lib/review";
+import { fileSectionOf, loadInlineComments, fileState, saveFileState, gitlinkShas, progressKey, type LoadedDiff } from "../lib/review";
 import { githubApi, describeError, signalReviewStart, cachedCapabilities, deferredNotice, editComment, deleteComment, WriteBlocked } from "../lib/github";
 import { EditBox } from "../components/EditBox";
 import { aiAllowedFor, latestSummary, summarize } from "../lib/ai";
 import { renderMarkdown } from "../lib/markdown";
 import { isDesktop, desktop, invoke } from "../lib/platform";
 import { exactRoot, headMatches, lspAvailable, lspLocations, workingTreeFor, type LspLocation } from "../lib/lsp";
-import { useActions } from "../lib/keys";
+import { useActions, keyLabel } from "../lib/keys";
 import { expandToEnclosing } from "../lib/treesitter";
 import { DiffCodeLayoutSelect, FileDiff, hunkStarts, useDiffCodeLayout, type DiffCodeLayout, type DiffMode, type DiffSide } from "../components/FileDiff";
 import { Split, Modal, download, DiffStat } from "../components/ui";
@@ -104,6 +104,20 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (focusSearch) { filterInput.current?.focus(); filterInput.current?.select(); } }, [focusSearch]);
+  // "/" searches like ⌘F: in the file list it focuses the file filter (the code pane opens Find in code).
+  const listPane = useRef<"files" | "code">("files");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || listPane.current !== "files" || isTypingTarget(e.target)) return;
+      if (document.querySelector(".overlay:not([inert]), #workspace-content[inert]")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      filterInput.current?.focus();
+      filterInput.current?.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   const [mode, setMode] = useState<DiffMode>(() => (localStorage.getItem("nl:diffmode") as DiffMode) ?? "unified");
   const [layout, setLayout] = useDiffCodeLayout("nl:review-fit", "scroll");
   const [view, setView] = useState<FileView>(() => localStorage.getItem("nl:review-file-view") === "tree" ? "tree" : "list");
@@ -143,7 +157,52 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
     const at = order.indexOf(sel);
     setSel(order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + dir))]!);
   };
-  useActions({ next: () => step(1), prev: () => step(-1) }, [order, sel]);
+  /** Select the next (or previous) file that isn't reviewed yet, skipping postponed files until only those are left. */
+  const goUnreviewed = (dir: 1 | -1) => {
+    if (!order.length) return;
+    const rec = useApp.getState().reviews[progressKey(pr.key)];
+    const statusOf = (i: number) => {
+      const s = rec?.files[files[i]!.path];
+      return s ? fileStatus(s) : "not-started";
+    };
+    const at = Math.max(0, order.indexOf(sel));
+    const candidates = Array.from({ length: order.length - 1 }, (_, k) => order[(((at + dir * (k + 1)) % order.length) + order.length) % order.length]!);
+    const target = candidates.find((i) => statusOf(i) !== "complete" && statusOf(i) !== "postponed") ?? candidates.find((i) => statusOf(i) === "postponed");
+    if (target === undefined) {
+      useApp.getState().toast("info", statusOf(sel) === "complete" ? "All files reviewed" : "No other unreviewed files");
+      return;
+    }
+    setSel(target);
+  };
+  // Which pane j/k act on: the file list (next/previous file) or the code (line cursor). Tab switches.
+  const [pane, setPane] = useState<"files" | "code">("files");
+  listPane.current = pane;
+  useActions({
+    next: pane === "files" ? () => step(1) : undefined,
+    prev: pane === "files" ? () => step(-1) : undefined,
+    // In the code pane j/k move the line cursor, so h/l change files.
+    prevFile: pane === "code" ? () => step(-1) : undefined,
+    nextFile: pane === "code" ? () => step(1) : undefined,
+    top: pane === "files" ? () => { if (order.length) setSel(order[0]!); } : undefined,
+    bottom: pane === "files" ? () => { if (order.length) setSel(order[order.length - 1]!); } : undefined,
+    nextUnreviewed: () => goUnreviewed(1),
+    prevUnreviewed: () => goUnreviewed(-1),
+  }, [order, sel, files, pane]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (document.querySelector(".overlay:not([inert]), #workspace-content[inert]")) return;
+      // Only when no control has focus (or a pane itself does): Tab still walks buttons and fields as usual.
+      const a = document.activeElement;
+      if (a && a !== document.body && !(a instanceof HTMLElement && a.matches("[data-review-pane]"))) return;
+      e.preventDefault();
+      const next = pane === "files" ? "code" : "files";
+      setPane(next);
+      document.querySelector<HTMLElement>(`[data-review-pane="${next}"]`)?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pane]);
 
   // ---- Find (Cmd/Ctrl+F in the code) ----
   const [find, setFind] = useState<FindState>({ open: false, query: "", caseSensitive: false, wholeWord: false, regex: false, scope: "file", focus: 0 });
@@ -225,7 +284,8 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
   return (
     <>
     <Split id="review-files" initial={0.22}>
-      <div className="col review-file-list" style={{ height: "100%", gap: 0 }} aria-label="Changed files">
+      <div className={`col review-file-list ${pane === "files" ? "pane-active" : ""}`} style={{ height: "100%", gap: 0 }} aria-label="Changed files"
+        data-review-pane="files" tabIndex={-1} onPointerDown={() => setPane("files")}>
         <div className="review-file-list-head">
           <span>Files changed · {files.length}</span>
           <DiffStat compact additions={files.reduce((n, x) => n + x.additions, 0)} deletions={files.reduce((n, x) => n + x.deletions, 0)} />
@@ -272,7 +332,8 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
           find={find} setFind={setFind} pendingFind={pendingFind?.path === f.path ? pendingFind.at : null} clearPendingFind={() => setPendingFind(null)} onFindEdge={findEdge}
           allMatches={showCounts ? totalAll : null}
           reveal={reveal?.path === f.path ? reveal : null}
-          onSymbol={requestSymbol} /> : <div className="empty">No files</div>}
+          onSymbol={requestSymbol} onFileDone={() => goUnreviewed(1)}
+          active={pane === "code"} onActivate={() => setPane("code")} /> : <div className="empty">No files</div>}
         {symbol ? <SymbolPanel pr={pr} diff={diff} request={symbol} onOpen={openLocation} onClose={() => setSymbol(null)} /> : <div />}
       </Split>
     </Split>
@@ -281,11 +342,16 @@ export function ReviewFiles({ pr, diff, refreshComments, focusSearch, onAsk }: {
   );
 }
 
-function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted, layout, setLayout, mode, setMode, onAsk, find, setFind, pendingFind, clearPendingFind, onFindEdge, allMatches, reveal, onSymbol }: {
+function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted, layout, setLayout, mode, setMode, onAsk, find, setFind, pendingFind, clearPendingFind, onFindEdge, allMatches, reveal, onSymbol, onFileDone, active, onActivate }: {
   pr: PRSnapshot; diff: LoadedDiff; file: DiffFileEntry; comments: RawReviewComment[]; onCommentEdited: (id: number, body: string) => void; onCommentDeleted: (id: number) => void; layout: DiffCodeLayout; setLayout: (layout: DiffCodeLayout) => void; mode: DiffMode; setMode: (m: DiffMode) => void; onAsk: (target: AskTarget) => void;
   find: FindState; setFind: React.Dispatch<React.SetStateAction<FindState>>; pendingFind: "first" | "last" | null; clearPendingFind: () => void; onFindEdge: (dir: 1 | -1) => boolean; allMatches: number | null;
   reveal: { ri: number; n: number } | null;
   onSymbol: (name: string, origin: SymbolRequest["origin"], mode: SymbolRequest["mode"]) => void;
+  /** The file was finished from the keyboard: move on to the next unreviewed file. */
+  onFileDone: () => void;
+  /** j/k move the line cursor here (Tab switches panes) */
+  active: boolean;
+  onActivate: () => void;
 }) {
   const section = useMemo(() => fileSectionOf(diff, file), [diff, file]);
   const hunks = useMemo(() => parseFileHunks(section), [section]);
@@ -445,6 +511,45 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
     return () => window.removeEventListener("click", away);
   }, [selection]);
   const [scrollTo, setScrollTo] = useState<number | null>(null);
+  /** ":123" go-to-line prompt */
+  const [gotoOpen, setGotoOpen] = useState(false);
+  const [gotoText, setGotoText] = useState("");
+  /** Put the cursor on line `n` of the new file (or the old one, for deleted lines); else the nearest line after it. */
+  const goToLine = (n: number) => {
+    const exact = allRows.findIndex((l) => l.newNo === n);
+    const old = exact < 0 ? allRows.findIndex((l) => l.oldNo === n && l.newNo === null) : -1;
+    const after = exact < 0 && old < 0 ? allRows.findIndex((l) => (l.newNo ?? -1) >= n) : -1;
+    const ri = exact >= 0 ? exact : old >= 0 ? old : after >= 0 ? after : allRows.length - 1;
+    if (ri < 0) return;
+    setCursor(stops.find((x) => x >= rowStart(ri)) ?? stops[stops.length - 1] ?? null);
+    if (exact < 0 && old < 0) toast("info", `Line ${n} isn’t in this diff: went to the nearest shown line${after < 0 ? " (the end)" : " after it"}.`);
+  };
+  /** Keyboard line cursor: the first review row of the visual row it is on. */
+  const [cursor, setCursor] = useState<number | null>(null);
+  const rowStart = (ri: number) => (mode === "split" ? splitSpan.get(ri)?.[0] ?? ri : ri);
+  const rowEnd = (ri: number) => (mode === "split" ? splitSpan.get(ri)?.[1] ?? ri : ri);
+  /** Cursor stops in display order: one per visual row, skipping "no newline" markers. */
+  const stops = useMemo(() => {
+    const out: number[] = [];
+    const seen = new Set<number>();
+    allRows.forEach((line, ri) => {
+      if (line.kind === "meta") return;
+      const start = mode === "split" ? splitSpan.get(ri)?.[0] ?? ri : ri;
+      if (!seen.has(start)) { seen.add(start); out.push(start); }
+    });
+    return out;
+  }, [allRows, mode, splitSpan]);
+  const moveCursor = (dir: 1 | -1) => {
+    if (!stops.length) return;
+    if (cursor == null) { setCursor(stops[0]!); return; }
+    let at = stops.indexOf(rowStart(cursor));
+    if (at < 0) {
+      // Not on a stop (e.g. a hunk start that is a marker row): step from where it would sit.
+      const after = stops.findIndex((x) => x > cursor);
+      at = (after < 0 ? stops.length : after) - (dir > 0 ? 1 : 0);
+    }
+    setCursor(stops[Math.max(0, Math.min(stops.length - 1, at + dir))]!);
+  };
   const [expansions, setExpansions] = useState(new Map<number, { lines: string[]; startNo: number; label?: string }>());
   const [inspector, setInspector] = useState(false);
   const [impact, setImpact] = useState(false);
@@ -537,7 +642,8 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       const inCode = codeFocused.current || !!(document.activeElement && codeArea.current?.contains(document.activeElement)) || !!document.activeElement?.closest(".find-bar");
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && inCode && !document.querySelector(".overlay:not([inert])")) {
+      const slash = e.key === "/" && !mod && !e.altKey && (active || inCode) && !isTypingTarget(e.target);
+      if (((mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && inCode) || slash) && !document.querySelector(".overlay:not([inert])")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         const picked = window.getSelection()?.toString() ?? "";
@@ -598,19 +704,21 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
   const save = (s: FileReviewState) => saveFileState(pr, s);
   const reviewed = st === "complete";
   const curHunk = () => {
-    const pos = selection?.[0] ?? scrollTo ?? 0;
+    const pos = selection?.[0] ?? cursor ?? scrollTo ?? 0;
     let h = 0;
     starts.forEach((s, i) => { if (s <= pos) h = i; });
     return h;
   };
   const hunkRange = (h: number): Interval => [starts[h]!, (starts[h + 1] ?? starts[h]! + hunks[h]!.lines.length)];
 
-  const changeSelection = (change: (file: FileReviewState, range: Interval) => FileReviewState, fallback?: Interval) => {
+  /** Applies `change` to the selection (or `fallback`) and saves; returns the new state and the range it covered. */
+  const changeSelection = (change: (file: FileReviewState, range: Interval) => FileReviewState, fallback?: Interval): { next: FileReviewState; range: Interval } | null => {
     const range = selection ?? fallback;
-    if (!range) return;
+    if (!range) return null;
     if (!selectionSide || !selection) {
-      save(change(state, range));
-      return;
+      const next = change(state, range);
+      save(next);
+      return { next, range };
     }
     let next = state;
     let start = range[0];
@@ -622,18 +730,49 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
       start = end;
     }
     save(next);
+    return { next, range };
+  };
+
+  const selectHunk = (h: number) => { setScrollTo(starts[h]!); setSelectedSide(undefined); setSelection(hunkRange(h)); setCursor(firstStop(starts[h]!)); };
+  const firstStop = (ri: number) => stops.find((x) => x >= ri) ?? ri;
+  /** The cursor's row as a selection, for keys that act on lines when nothing is selected. */
+  const cursorRange = (): Interval | undefined => (cursor == null ? undefined : wholeRows([cursor, rowEnd(cursor) + 1]));
+  /** The button toggles; the keyboard only marks (never wipes progress) and then moves to the next unreviewed file. */
+  const toggleFileReviewed = (advance: boolean) => {
+    if (reviewed && !advance) { save(resetFile(state)); return; }
+    if (!reviewed) save(markAllReviewed(state));
+    if (advance) onFileDone();
+  };
+  const togglePostponed = (advance: boolean) => {
+    save({ ...state, postponed: !state.postponed, updatedAt: Date.now() });
+    if (advance && !state.postponed) onFileDone();
   };
 
   useActions(
     {
-      nextHunk: () => { const h = Math.min(hunks.length - 1, curHunk() + 1); setScrollTo(starts[h]!); setSelectedSide(undefined); setSelection(hunkRange(h)); },
-      prevHunk: () => { const h = Math.max(0, curHunk() - 1); setScrollTo(starts[h]!); setSelectedSide(undefined); setSelection(hunkRange(h)); },
-      markReviewed: () => changeSelection(markReviewed, hunks.length ? hunkRange(curHunk()) : undefined),
-      flag: () => changeSelection(flagRange),
-      comment: () => selection && setComposer("comment"),
+      nextHunk: () => { if (hunks.length) selectHunk(Math.min(hunks.length - 1, curHunk() + 1)); },
+      prevHunk: () => { if (hunks.length) selectHunk(Math.max(0, curHunk() - 1)); },
+      markReviewed: () => changeSelection(markReviewed),
+      markFileReviewed: () => toggleFileReviewed(true),
+      postpone: () => togglePostponed(true),
+      flag: () => changeSelection(flagRange, cursorRange()),
+      comment: () => {
+        if (selection) { setComposer("comment"); return; }
+        const range = cursorRange();
+        if (!range) return;
+        setSelectedSide(undefined);
+        setSelection(range);
+        setComposer("comment");
+      },
+      next: active ? () => moveCursor(1) : undefined,
+      prev: active ? () => moveCursor(-1) : undefined,
+      top: active ? () => { if (stops.length) setCursor(stops[0]!); } : undefined,
+      bottom: active ? () => { if (stops.length) setCursor(stops[stops.length - 1]!); } : undefined,
+      gotoLine: () => { if (stops.length) { onActivate(); setGotoText(""); setGotoOpen(true); } },
+      frontierToCursor: () => { if (cursor != null) save(setFrontier(state, rowEnd(cursor) + 1)); },
       impact: () => setImpact(true),
     },
-    [selection, state, hunks, scrollTo],
+    [selection, state, hunks, scrollTo, reviewed, onFileDone, active, cursor, stops],
   );
 
   // Semantic expansion (§5.4): fetch full head file, expand to enclosing block.
@@ -789,11 +928,11 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
           <option value="unified">Unified</option>
           <option value="split">Side-by-side</option>
         </select>
-        <button className={`btn sm ${reviewed ? "primary" : ""}`} aria-pressed={reviewed} onClick={() => save(reviewed ? resetFile(state) : markAllReviewed(state))} title={reviewed ? "Reset file review" : "Mark the whole file reviewed"}>
-          {reviewed ? "✓ Reviewed" : "Mark file reviewed"}
+        <button className={`btn sm ${reviewed ? "primary" : ""}`} aria-pressed={reviewed} onClick={() => toggleFileReviewed(false)} title={`${reviewed ? "Reset file review" : "Mark the whole file reviewed"} (${keyLabel("markFileReviewed")})`}>
+          {reviewed ? "✓ Reviewed" : <>Mark file reviewed <Key action="markFileReviewed" /></>}
         </button>
-        <button className="btn sm" onClick={() => save({ ...state, postponed: !state.postponed, updatedAt: Date.now() })}>
-          {state.postponed ? "▶ Unpostpone" : "⏸ Come back later"}
+        <button className="btn sm" onClick={() => togglePostponed(false)} title={keyLabel("postpone") ? `Come back to this file later (${keyLabel("postpone")})` : "Come back to this file later"}>
+          {state.postponed ? "▶ Unpostpone" : "⏸ Come back later"} <Key action="postpone" />
         </button>
         <label className="small row"><input type="checkbox" checked={showNotes} onChange={(e) => { setShowNotes(e.target.checked); localStorage.setItem("nl:inline-notes", String(e.target.checked)); }} /> Inline notes</label>
         <label className="small row"><input type="checkbox" checked={showComments} onChange={(e) => { setShowComments(e.target.checked); localStorage.setItem("nl:inline-comments", String(e.target.checked)); }} /> Inline comments</label>
@@ -804,8 +943,8 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
         <button className="btn sm" onClick={() => setInspector(true)}>
           ⛶ Inspect
         </button>
-        <button className="btn sm" onClick={() => setImpact(true)} title="Impact graph (g)">
-          ⑃ Impact
+        <button className="btn sm" onClick={() => setImpact(true)} title={keyLabel("impact") ? `Impact graph (${keyLabel("impact")})` : "Impact graph"}>
+          ⑃ Impact <Key action="impact" />
         </button>
         {file.gitlink && (
           <button className="btn sm primary" onClick={() => setSub((s) => !s)}>
@@ -814,6 +953,24 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
         )}
       </div>
       <FileSummary pr={pr} file={file} section={section} />
+      {gotoOpen && (
+        <div className="find-bar goto-bar" role="search" aria-label="Go to line">
+          <span className="mono faint" aria-hidden="true">:</span>
+          <input autoFocus className="input mono" style={{ width: 120 }} aria-label="Go to line" inputMode="numeric" placeholder="line number" value={gotoText}
+            onChange={(e) => setGotoText(e.target.value.replace(/[^0-9]/g, ""))}
+            onBlur={() => setGotoOpen(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setGotoOpen(false); }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const n = Number(gotoText);
+                setGotoOpen(false);
+                if (gotoText && Number.isFinite(n)) goToLine(n);
+              }
+            }} />
+          <span className="faint small">↵ to jump · Esc to cancel</span>
+        </div>
+      )}
       {find.open && (
         <div className="find-bar" role="search" aria-label="Find in code">
           <NavIcon name="search" />
@@ -848,10 +1005,10 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
             Rows {selection[0] + 1}–{selection[1]} selected{commentSide && <span className="faint" title="Review marks, notes and copying cover both sides; a GitHub comment goes on the side you clicked."> · comments on the {commentSide === "LEFT" ? "old (left)" : "new (right)"} side</span>}
           </span>
           <button className="btn sm" onClick={() => changeSelection(markReviewed)}>
-            r Mark reviewed
+            Mark reviewed <Key action="markReviewed" />
           </button>
           <button className="btn sm" onClick={() => changeSelection(flagRange)}>
-            x Needs revisit
+            Needs revisit <Key action="flag" />
           </button>
           <button className="btn sm" onClick={() => changeSelection(unflagRange)}>
             Clear flag
@@ -860,7 +1017,7 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
             ✎ Private note
           </button>
           <button className="btn sm" onClick={() => openComposer("comment")}>
-            c GitHub comment
+            GitHub comment <Key action="comment" />
           </button>
           <button className="btn sm" onClick={() => openAsk(selection)}>
             ✦ Ask AI
@@ -875,7 +1032,8 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
         <Split id="review-notes" initial={0.74} min={0.18} showSecond={showRail}>
-        <div ref={codeArea} className={`grow review-code-area ${modHeld ? "mod-held" : ""}`} style={{ height: "100%", minWidth: 0, padding: 4 }}>
+        <div ref={codeArea} className={`grow review-code-area ${modHeld ? "mod-held" : ""} ${active ? "pane-active" : ""}`} style={{ height: "100%", minWidth: 0, padding: 4 }}
+          data-review-pane="code" tabIndex={-1} aria-label="Code" onPointerDown={onActivate}>
           {sub ? (
             <SubmoduleExpansion pr={pr} file={file} section={section} mode={mode} layout={layout} />
           ) : (
@@ -890,7 +1048,11 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
               review={{ state, setFrontier: (row) => save(setFrontier(fileState(useApp.getState().reviews[pr.key], file, section), row)) }}
               selection={selection}
               selectionSide={selectionSide}
+              cursor={cursor}
+              cursorActive={active}
+              onCursorInit={setCursor}
               onSelect={(iv, a) => {
+                setCursor(rowStart(a.ri));
                 setSelectedSide(a.side);
                 setSelection(wholeRows(iv));
                 setComposer(null);
@@ -936,6 +1098,17 @@ function FilePane({ pr, diff, file, comments, onCommentEdited, onCommentDeleted,
       {impact && <ImpactGraph pr={pr} diff={diff} file={file} section={section} onClose={() => setImpact(false)} />}
     </div>
   );
+}
+
+function isTypingTarget(t: EventTarget | null): boolean {
+  return t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+}
+
+/** The key bound to `action`, shown on its button (hidden from screen readers: the button's name stays the label). */
+function Key({ action }: { action: string }) {
+  useSettings(); // re-render when shortcuts change
+  const label = keyLabel(action);
+  return label ? <kbd className="kbd" aria-hidden="true">{label}</kbd> : null;
 }
 
 function FileSummary({ pr, file, section }: { pr: PRSnapshot; file: DiffFileEntry; section: string }) {

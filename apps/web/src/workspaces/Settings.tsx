@@ -10,6 +10,7 @@ import { resolveConflict, syncOnce } from "../lib/sync";
 import { cloudUrl, connect, currentState, disconnect, recoveryKey, requestPairing, resetEncryption, applyRecoveryKey, DEFAULT_CLOUD_URL, type CloudState } from "../lib/cloud";
 import { PROVIDERS, aiPolicyActive } from "../lib/ai";
 import { isDesktop, desktop } from "../lib/platform";
+import { bindingFor } from "../lib/keys";
 import { askConfirm, download, timeAgo, Modal } from "../components/ui";
 import { notificationPermission, notify, requestNotifications, type NotifyPermission } from "../lib/notify";
 
@@ -682,7 +683,7 @@ function KeysSection() {
         {Object.keys(DEFAULT_KEYS).map((a) => (
           <label key={a} className="row small" style={{ width: 220 }}>
             <span style={{ width: 110 }}>{a}</span>
-            <input aria-label={`Shortcut for ${a}`} className="input mono" style={{ width: 90 }} value={s.keybindings[a] ?? ""} onChange={(e) => set({ keybindings: { ...s.keybindings, [a]: e.target.value } })} />
+            <input aria-label={`Shortcut for ${a}`} className="input mono" style={{ width: 90 }} value={bindingFor(a)} onChange={(e) => set({ keybindings: { ...s.keybindings, [a]: e.target.value } })} />
           </label>
         ))}
       </div>

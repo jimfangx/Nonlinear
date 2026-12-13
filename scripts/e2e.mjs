@@ -128,7 +128,7 @@ await step("D review", async () => {
   await page.locator(".dl.flagged").first().waitFor();
   await page.locator(".dl .no").nth(1).click();
   await page.locator(".dl .no").nth(3).click({ modifiers: ["Shift"] });
-  await page.keyboard.press("r");
+  await page.locator(".selection-bar").getByRole("button", { name: "Mark reviewed" }).click();
   await page.waitForTimeout(200);
   const before = await page.locator(".toolbar .chip", { hasText: /complete/ }).first().textContent();
   await fetch(`${MOCK}/_push/${encodeURIComponent("ucb-bar/chipyard#789")}`, { method: "POST" });
@@ -395,6 +395,119 @@ await step("comment from the inbox pane", async () => {
   const list = await fetch(`${MOCK}/repos/ucb-bar/chipyard/issues/789/comments`).then((r) => r.json());
   check("Inbox comment: posted to GitHub and shown in the pane", list.some((c) => c.body === "Posted from the inbox"));
   await shot("inbox-comment");
+});
+
+// ---- Keyboard review: r reviews up to the cursor, Shift+R marks the file and opens the next unreviewed one ----
+await step("keyboard review", async () => {
+  await page.goto(`${APP}/#/pr/ucb-bar/chipyard/789/files`);
+  await page.locator(".rail").waitFor({ timeout: 10000 });
+  const active = async () => (await page.locator(".tree-row.active").first().textContent())?.trim();
+  const rows = await page.locator(".tree-row:not(.tree-folder)").count();
+  await page.keyboard.press("Escape");
+  const first = await active();
+  const firstIndex = await page.locator(".tree-row:not(.tree-folder)").evaluateAll((els) => els.findIndex((el) => el.classList.contains("active")));
+  // Reset this file first so the test does not depend on earlier steps.
+  if (await page.getByRole("button", { name: "✓ Reviewed" }).count()) await page.getByRole("button", { name: "✓ Reviewed" }).click();
+  await page.locator(".tree-row.active").first().click();
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("r");
+  await page.waitForTimeout(150);
+  check("Keys: r reviews up to the cursor line", (await page.locator(".dl.reviewed").count()) > 0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+R");
+  await page.waitForTimeout(200);
+  const after = await active();
+  check("Keys: Shift+R keeps the file reviewed and opens the next unreviewed file", rows < 2 || after !== first, `${first} → ${after} (${rows} files)`);
+  if (rows > 1) {
+    await page.locator(".tree-row:not(.tree-folder)").nth(firstIndex).click();
+    await page.waitForTimeout(150);
+    check("Keys: the file marked with Shift+R is complete", (await page.locator(".toolbar .chip", { hasText: "complete" }).count()) > 0);
+  }
+  await shot("keyboard-review");
+});
+
+// ---- Keyboard review: Tab moves j/k into the code, m brings the review bar to the cursor ----
+await step("keyboard cursor", async () => {
+  await page.goto(`${APP}/#/pr/ucb-bar/chipyard/789/files`);
+  await page.locator(".rail").waitFor({ timeout: 10000 });
+  await page.locator(".tree-row:not(.tree-folder)").nth(0).click();
+  await page.locator(".rail").waitFor();
+  if (await page.getByRole("button", { name: "✓ Reviewed" }).count()) await page.getByRole("button", { name: "✓ Reviewed" }).click();
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  const activeFile = async () => (await page.locator(".tree-row.active").first().textContent())?.trim();
+  const before = await activeFile();
+  await page.keyboard.press("Tab");
+  check("Cursor: Tab activates the code pane", (await page.locator('[data-review-pane="code"].pane-active').count()) === 1);
+  await page.waitForTimeout(150);
+  const first = await page.locator(".dl.cursor").first().textContent();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await page.waitForTimeout(150);
+  const moved = await page.locator(".dl.cursor").first().textContent();
+  check("Cursor: j moves the line cursor, not the file", (await page.locator(".dl.cursor").count()) === 1 && moved !== first && (await activeFile()) === before, `${first} → ${moved}`);
+  const frontierBefore = Number(await page.locator(".rail").getAttribute("aria-valuenow"));
+  await page.keyboard.press("r");
+  await page.waitForTimeout(150);
+  const frontierAfter = Number(await page.locator(".rail").getAttribute("aria-valuenow"));
+  check("Cursor: r moves the review bar to the cursor line (up or down)", frontierAfter !== frontierBefore && (await page.locator(".dl.cursor.reviewed").count()) === 1, `${frontierBefore} → ${frontierAfter}`);
+  await page.keyboard.press("k");
+  await page.waitForTimeout(100);
+  check("Cursor: k moves back up", (await page.locator(".dl.cursor").first().textContent()) !== moved);
+  await page.keyboard.press("Tab");
+  check("Cursor: Tab returns to the file list", (await page.locator('[data-review-pane="files"].pane-active').count()) === 1);
+  await page.keyboard.press("j");
+  await page.waitForTimeout(150);
+  check("Cursor: j in the file list switches files", (await activeFile()) !== before);
+  await shot("keyboard-cursor");
+});
+
+// ---- Vim keys in Review: gg / G, :123, / ----
+await step("vim keys", async () => {
+  await page.goto(`${APP}/#/pr/ucb-bar/chipyard/789/files`);
+  await page.locator(".rail").waitFor({ timeout: 10000 });
+  await page.locator(".tree-row:not(.tree-folder)").nth(0).click();
+  await page.locator(".rail").waitFor();
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(150);
+  const cursorText = async () => (await page.locator(".dl.cursor").first().textContent()) ?? "";
+  await page.keyboard.press("Shift+G");
+  await page.waitForTimeout(150);
+  const last = await cursorText();
+  await page.keyboard.press("g");
+  await page.waitForTimeout(100);
+  check("Vim: a single g does nothing (Impact no longer on g)", (await page.getByRole("dialog").count()) === 0 && (await cursorText()) === last);
+  await page.keyboard.press("g");
+  await page.waitForTimeout(150);
+  const first = await cursorText();
+  check("Vim: G goes to the last line, gg to the first", last !== first && first.includes("10"), `${first.trim()} / ${last.trim()}`);
+  await page.keyboard.press(":");
+  await page.getByRole("textbox", { name: "Go to line" }).waitFor({ timeout: 3000 });
+  await page.keyboard.type("15");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  check("Vim: :15 puts the cursor on line 15", (await page.locator(".dl.cursor .no").nth(1).textContent())?.trim() === "15" && (await page.getByRole("textbox", { name: "Go to line" }).count()) === 0, (await cursorText()).trim());
+  const fileBefore = (await page.locator(".tree-row.active").first().textContent())?.trim();
+  await page.keyboard.press("l");
+  await page.waitForTimeout(200);
+  const fileAfter = (await page.locator(".tree-row.active").first().textContent())?.trim();
+  await page.keyboard.press("h");
+  await page.waitForTimeout(200);
+  const fileBack = (await page.locator(".tree-row.active").first().textContent())?.trim();
+  check("Vim: l / h in the code pane go to the next / previous file", fileAfter !== fileBefore && fileBack === fileBefore && (await page.locator('[data-review-pane="code"].pane-active').count()) === 1, `${fileBefore} → ${fileAfter} → ${fileBack}`);
+  await page.keyboard.press("/");
+  await page.waitForTimeout(150);
+  check("Vim: / in the code opens Find in code", await page.getByRole("textbox", { name: "Find in code" }).evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("/");
+  await page.waitForTimeout(100);
+  check("Vim: / in the file list focuses the file filter", await page.getByRole("textbox", { name: "Filter files" }).evaluate((el) => el === document.activeElement));
+  await shot("vim-keys");
 });
 
 check("no uncaught page errors", errors.length === 0, errors.join(" | "));

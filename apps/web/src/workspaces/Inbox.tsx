@@ -210,21 +210,49 @@ function InboxView({ view, onEdit, requested }: { view: RepositoryView; onEdit: 
     return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
   }, [list, view.groupBy, cards, graph, releases]);
 
-  const refresh = async (only?: string[]) => {
+  const refreshing = useRef(false);
+  const lastRefresh = useRef(0);
+  /** `quiet`: a background refresh, with no progress text and no error toasts. */
+  const refresh = async (only?: string[], quiet = false) => {
     const targets = only ?? view.repos;
-    if (!targets.length) return;
-    setBusy("Refreshing…");
+    if (!targets.length || (quiet && refreshing.current)) return;
+    refreshing.current = true;
+    lastRefresh.current = Date.now();
+    if (!quiet) setBusy("Refreshing…");
     try {
-      const r = await refreshRepos(targets, (p) => setBusy(`Refreshing ${p.done}/${p.total}…`));
-      if (r.errors.length) toast("warn", r.errors.slice(0, 3).join("\n"));
+      const r = await refreshRepos(targets, quiet ? undefined : (p) => setBusy(`Refreshing ${p.done}/${p.total}…`));
+      if (r.errors.length && !quiet) toast("warn", r.errors.slice(0, 3).join("\n"));
       const ri = await refreshIssues(targets);
-      if (ri.errors.length && !r.errors.length) toast("warn", ri.errors.slice(0, 3).join("\n"));
+      if (ri.errors.length && !r.errors.length && !quiet) toast("warn", ri.errors.slice(0, 3).join("\n"));
     } catch (e) {
-      toast("error", describeError(e));
+      if (!quiet) toast("error", describeError(e));
     } finally {
-      setBusy(null);
+      refreshing.current = false;
+      if (!quiet) setBusy(null);
     }
   };
+
+  // Keep the lists current while the Inbox is open, so a PR someone merged or closed leaves
+  // "Needs my review" by itself: every 3 minutes while visible, and on returning to the window.
+  // Unchanged lists cost one conditional request per repository.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    const tick = (minGap: number) => {
+      if (document.visibilityState !== "visible" || !useApp.getState().online) return;
+      if (Date.now() - lastRefresh.current < minGap) return;
+      void refreshRef.current(undefined, true);
+    };
+    const timer = window.setInterval(() => tick(150_000), 180_000);
+    const onVisible = () => tick(60_000);
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [view.id]);
 
   // Repositories added to this view (e.g. its submodules) are fetched right away.
   const knownRepos = useRef(new Set(view.repos));

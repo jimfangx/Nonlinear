@@ -54,7 +54,32 @@
     <div class="notes">
 
       <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.19</span><span class="rel-date">December 13, 2026</span><span class="rel-tag">Latest</span></div>
+        <div class="rel-meta"><span class="rel-ver">0.1.20</span><span class="rel-date">December 16, 2026</span><span class="rel-tag">Latest</span></div>
+        <div>
+          <h4>New</h4>
+          <ul>
+            <li><b>Nested PR stacks.</b> Group PRs inside a stack, for example a submodule PR and the PR that bumps it, and collapse each group to one row. In PR descriptions the stack is written as <code>PR-Stack: [a -&gt; b] -&gt; [c -&gt; d] -&gt; e</code>.</li>
+            <li><b>Drag to reorder a stack.</b> Drag a PR or a group above or below another, or drop it onto a PR to group the two. The ↑ / ↓ buttons do the same from the keyboard, and a group can be ungrouped.</li>
+            <li>When you add a prerequisite, you can set the merge order in the preview before anything is written to GitHub.</li>
+            <li>Click <code>owner/repo#123</code> above a PR's title in the Inbox to copy its GitHub link.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>Adding a prerequisite no longer rearranges your stack. The new PR, with any PRs it already depends on, goes at the bottom marked <b>new</b>, and a warning shows until you drag it above the PR it should merge before.</li>
+            <li>A stack reads top to bottom in merge order, with no indentation.</li>
+            <li>The stack Nonlinear writes into each PR description starts with a “Do Not Delete” note, which is put back if someone removes it.</li>
+          </ul>
+          <h4>Fixed</h4>
+          <ul>
+            <li>A PR description could end up with two Nonlinear stack blocks. The next save merges them into one.</li>
+            <li>A dependency on a PR in a repository you can edit could stay “local only” because Nonlinear remembered an old read-only permission. Your access is now re-checked each time you preview a change.</li>
+            <li>Saving a chain no longer forgets the stack order you arranged.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="rel">
+        <div class="rel-meta"><span class="rel-ver">0.1.19</span><span class="rel-date">December 13, 2026</span></div>
         <div>
           <h4>New</h4>
           <ul>

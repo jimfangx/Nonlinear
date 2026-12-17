@@ -43,7 +43,7 @@
   "screenshot": "https://nonlinear.cx/screenshots/review-nav.png",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows, Web",
-  "softwareVersion": "0.1.19",
+  "softwareVersion": "0.1.20",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -75,7 +75,7 @@
 <main>
 <header class="hero">
   <div class="wrap">
-    <a class="eyebrow" href="#releases" style="text-decoration:none"><b>New in 0.1.19</b> Keyboard review <span aria-hidden="true">→</span></a>
+    <a class="eyebrow" href="#releases" style="text-decoration:none"><b>New in 0.1.20</b> Nested PR stacks <span aria-hidden="true">→</span></a>
     <h1>Ship releases that span <em>dozens of repos</em>.</h1>
     <p class="lede">Nonlinear is the release workbench for maintainers whose work doesn't fit in one repository. Triage PRs, untangle cross-repo dependency chains, pin submodules and review huge diffs, all in one place.</p>
     <div class="ctas">
@@ -248,7 +248,32 @@
     <div class="notes">
 
       <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.19</span><span class="rel-date">December 13, 2026</span><span class="rel-tag">Latest</span></div>
+        <div class="rel-meta"><span class="rel-ver">0.1.20</span><span class="rel-date">December 16, 2026</span><span class="rel-tag">Latest</span></div>
+        <div>
+          <h4>New</h4>
+          <ul>
+            <li><b>Nested PR stacks.</b> Group PRs inside a stack, for example a submodule PR and the PR that bumps it, and collapse each group to one row. In PR descriptions the stack is written as <code>PR-Stack: [a -&gt; b] -&gt; [c -&gt; d] -&gt; e</code>.</li>
+            <li><b>Drag to reorder a stack.</b> Drag a PR or a group above or below another, or drop it onto a PR to group the two. The ↑ / ↓ buttons do the same from the keyboard, and a group can be ungrouped.</li>
+            <li>When you add a prerequisite, you can set the merge order in the preview before anything is written to GitHub.</li>
+            <li>Click <code>owner/repo#123</code> above a PR's title in the Inbox to copy its GitHub link.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>Adding a prerequisite no longer rearranges your stack. The new PR, with any PRs it already depends on, goes at the bottom marked <b>new</b>, and a warning shows until you drag it above the PR it should merge before.</li>
+            <li>A stack reads top to bottom in merge order, with no indentation.</li>
+            <li>The stack Nonlinear writes into each PR description starts with a “Do Not Delete” note, which is put back if someone removes it.</li>
+          </ul>
+          <h4>Fixed</h4>
+          <ul>
+            <li>A PR description could end up with two Nonlinear stack blocks. The next save merges them into one.</li>
+            <li>A dependency on a PR in a repository you can edit could stay “local only” because Nonlinear remembered an old read-only permission. Your access is now re-checked each time you preview a change.</li>
+            <li>Saving a chain no longer forgets the stack order you arranged.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="rel">
+        <div class="rel-meta"><span class="rel-ver">0.1.19</span><span class="rel-date">December 13, 2026</span></div>
         <div>
           <h4>New</h4>
           <ul>
@@ -264,36 +289,6 @@
           <h4>Changed</h4>
           <ul>
             <li><kbd>g</kbd> no longer opens Impact, and <kbd>r</kbd> no longer marks selected lines reviewed. Use the buttons for those, or set your own keys in Settings.</li>
-          </ul>
-        </div>
-      </article>
-
-      <article class="rel">
-        <div class="rel-meta"><span class="rel-ver">0.1.18</span><span class="rel-date">December 6, 2026</span></div>
-        <div>
-          <h4>New</h4>
-          <ul>
-            <li><b>Linux and Windows builds</b> alongside macOS, on the GitHub releases page.</li>
-            <li><b>Edit and delete GitHub comments.</b> Change draft comments any time before you click Submit review (including in the submit dialog and in safe mode), edit your posted comments and review summaries, and delete your own comments.</li>
-            <li><b>PR details on the Review tab.</b> The Overview shows reviewers, assignees, labels, milestone and when the PR was opened and last updated, and lets you change them.</li>
-            <li><b>Comment from the PR Inbox.</b> The PR details pane has a comment box under the conversation.</li>
-            <li><b>Notifications for new PRs</b> in the repositories you pick under Settings → Notifications.</li>
-            <li><b>More context for AI chat.</b> Add files, or the whole PR, to a chat. Chats open docked on the right instead of over the code, and always include the PR's GitHub link.</li>
-          </ul>
-          <h4>Improved</h4>
-          <ul>
-            <li>The Review tab picks up new commits by itself: Files changed updates without reloading.</li>
-            <li>Reviewers: removing a name withdraws the review request. Assignees can be edited, and labels can be picked from the repository's list.</li>
-            <li>If an organization ignores changes from the Nonlinear OAuth app, milestone changes are retried with your fallback personal access token.</li>
-            <li>The PR Inbox remembers which repository groups you collapsed.</li>
-            <li>Board: <kbd>⌘</kbd><kbd>Enter</kbd> saves and closes a card even when no text box is focused.</li>
-            <li>The theme button switches between light and dark in one click.</li>
-          </ul>
-          <h4>Fixed</h4>
-          <ul>
-            <li>“GitHub authentication required or expired” on the Review tab while Settings showed you as connected. A sign-in GitHub no longer accepts now asks you to sign in again.</li>
-            <li>Milestone changes that GitHub didn't apply showed as saved. The picker now stays open with the reason.</li>
-            <li>Unreadable text in light mode with a background image.</li>
           </ul>
         </div>
       </article>

@@ -12,6 +12,7 @@ import {
   newId,
   parsePRKey,
   permissionFrom,
+  toRepoInfo,
   rebaseManagedUpdate,
   toSnapshot,
   type Capability,
@@ -229,8 +230,9 @@ export async function freshCapabilities(repoKey: string): Promise<{ caps: Set<Ca
   const raw = await c.request<RawRepo>("GET", `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`);
   const s = useApp.getState().settings_();
   const perm = permissionFrom(raw.permissions);
-  const info: RepoInfo = { ...(useApp.getState().repos[repoKey] ?? ({} as RepoInfo)), key: repoKey, permission: perm, private: raw.private } as RepoInfo;
-  useApp.getState().patch("repos", repoKey, { permission: perm });
+  const info: RepoInfo = { ...(useApp.getState().repos[repoKey] ?? toRepoInfo(raw)), key: repoKey, permission: perm, private: raw.private };
+  // put, not patch: patch skips a repo we have no record of yet, so its permission was never kept.
+  useApp.getState().put("repos", repoKey, info);
   const caps = capabilities(perm, { tokenCanWrite: s.tokenCanWrite && s.authMode !== "anonymous", publicOnlyBlocked: s.publicOnly && raw.private });
   return { caps, info };
 }

@@ -3,6 +3,7 @@ export * from "./chain/parser";
 export * from "./chain/dag";
 export * from "./chain/managedBlock";
 export * from "./chain/reconcile";
+export * from "./chain/stackTree";
 export * from "./diff/unified";
 export * from "./diff/multiRepo";
 export * from "./review/intervals";

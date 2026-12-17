@@ -60,10 +60,10 @@ await step("A inbox", async () => {
 // ---- Journey B: chain detection + managed block write ----
 await step("B chain", async () => {
   await page.locator(".list-row", { hasText: "ucb-bar/chipyard#789" }).click();
-  await page.getByText(/2 PRs · linear stack/).waitFor({ timeout: 10000 });
+  await page.getByText(/Chain · 2 PRs/).waitFor({ timeout: 10000 });
   check("B: Depends-On detected (BOOM#123 → Chipyard#789)", true);
   await page.locator(".list-row", { hasText: "riscv-boom/riscv-boom#123" }).click();
-  await page.getByText(/2 PRs · linear stack/).waitFor({ timeout: 5000 });
+  await page.getByText(/Chain · 2 PRs/).waitFor({ timeout: 5000 });
   check("B: same chain panel on upstream member", true);
   // Add prerequisite to the writable draft PR #790 and write the managed block.
   await page.getByRole("tab", { name: /All open/ }).click();
@@ -71,13 +71,20 @@ await step("B chain", async () => {
   await page.getByRole("button", { name: "+ Prerequisite" }).click();
   await page.getByPlaceholder(/owner\/repo#123/).fill("ucb-bar/chipyard#789");
   await page.getByRole("button", { name: "Preview" }).click();
+  // The new prerequisite arrives at the bottom (with its own chain, as a group); existing order is untouched.
+  const dlg = page.locator("[role=dialog]").first();
+  await dlg.getByText(/is still below chipyard#790/).waitFor({ timeout: 5000 });
+  const rows = await dlg.locator(".panel .mono, .panel b").allTextContents();
+  check("B: new prerequisite added at the bottom", rows.findIndex((t) => t.includes("chipyard#790")) < rows.findIndex((t) => t.includes("chipyard#789")), rows.join(" | "));
+  await dlg.getByRole("button", { name: "Move group up" }).click();
+  check("B: moving it above clears the warning", (await dlg.getByText(/is still below/).count()) === 0);
   await page.getByText("will update").first().waitFor({ timeout: 5000 });
   await shot("B-preview");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText(/Updated managed block in ucb-bar\/chipyard#790/).waitFor({ timeout: 10000 });
   const body = await (await fetch(`${MOCK}/repos/ucb-bar/chipyard/pulls/790`)).json();
-  check("B: managed block written to writable PR", /<!-- nonlinear:chain:start v1 id=chain_\w+ -->\nDepends-On: https:\/\/github.com\/ucb-bar\/chipyard\/pull\/789/.test(body.body), body.body.replace(/\n/g, "⏎").slice(0, 160));
-  await page.getByText(/3 PRs · linear stack/).waitFor({ timeout: 5000 });
+  check("B: managed block written to writable PR", /<!-- nonlinear:chain:start v1 id=chain_\w+ -->\nDo Not Delete, PR Stack managed by \[Nonlinear\]\(https:\/\/nonlinear\.cx\/\)\nDepends-On: https:\/\/github.com\/ucb-bar\/chipyard\/pull\/789/.test(body.body), body.body.replace(/\n/g, "⏎").slice(0, 160));
+  await page.getByText(/Chain · 3 PRs/).waitFor({ timeout: 5000 });
   check("B: chain grows to 3 members", true);
 });
 

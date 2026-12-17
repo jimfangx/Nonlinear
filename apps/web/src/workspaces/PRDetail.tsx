@@ -4,6 +4,7 @@ import { parsePRKey, newId, type FeatureCard, type RawIssueComment, type RawRevi
 import { useApp } from "../lib/store";
 import { cachedCapabilities, ensurePR, enrichPR, githubApi, guardedWrite, updatePRFields, describeError, deferredNotice, WriteBlocked, type PRFieldsPatch } from "../lib/github";
 import { renderMarkdown } from "../lib/markdown";
+import { copyText } from "../lib/clipboard";
 import { ChainPanel } from "../components/ChainPanel";
 import { CIChip, ReviewChip, PRStateChip, timeAgo, Modal } from "../components/ui";
 
@@ -40,9 +41,14 @@ export function PRDetail({ prKey }: { prKey: string }) {
     <div className="pad col" style={{ gap: 12 }}>
       <div>
         <div className="row small faint">
-          <span>
+          <button
+            type="button"
+            title="Copy GitHub link"
+            className="copy-link"
+            onClick={() => void copyText(pr.url).then((ok) => toast(ok ? "info" : "error", ok ? `Copied ${pr.url}` : "Could not copy the GitHub link."))}
+          >
             {pr.owner}/{pr.repo}#{pr.number}
-          </span>
+          </button>
           <span>·</span>
           <span>
             {pr.headRef} → {pr.baseRef}

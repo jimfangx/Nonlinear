@@ -2,19 +2,27 @@
  * Managed Markdown block in PR descriptions (design §2.3).
  *
  *   <!-- nonlinear:chain:start v1 id=chain_01 -->
+ *   Do Not Delete, PR Stack managed by [Nonlinear](https://nonlinear.cx/)
  *   Depends-On: https://github.com/o/r/pull/1
  *   PR-Stack: https://github.com/o/r/pull/1 -> https://github.com/o/s/pull/2
  *   <!-- nonlinear:chain:end -->
  *
- * Only the block carrying the same managed ID is ever replaced; unrelated text
- * and other tools' metadata are preserved byte-for-byte.
+ * A PR belongs to exactly one chain, so a description holds at most one of our
+ * blocks: a write replaces the block with the same managed ID (else the first of
+ * ours) and removes any other block of ours, e.g. left over from two chains that
+ * were later joined. Unrelated text and other tools' metadata are preserved
+ * byte-for-byte.
  */
 import { parsePRKey, prUrl, type PRKey } from "../ids";
+import { flattenSpec, hasGroups, renderStackSpec, type StackSpec } from "./stackTree";
 
 export const BLOCK_VERSION = 1;
+/** Visible notice at the top of every managed block; re-added on each write if someone removed it. */
+export const MANAGED_NOTE = "Do Not Delete, PR Stack managed by [Nonlinear](https://nonlinear.cx/)";
 const START_RE = (id: string) =>
   new RegExp(`<!--\\s*(?:nonlinear|maintainer-workbench):chain:start\\s+v\\d+\\s+id=${escapeRe(id)}\\s*-->`, "i");
 const END_RE = /<!--\s*(?:nonlinear|maintainer-workbench):chain:end\s*-->/i;
+const ANY_START_RE = /<!--\s*(?:nonlinear|maintainer-workbench):chain:start\s+v\d+\s+id=([A-Za-z0-9_-]+)\s*-->/gi;
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -24,8 +32,10 @@ export interface ManagedBlockContent {
   chainId: string;
   /** Direct prerequisites of the PR whose body this is. */
   dependsOn: PRKey[];
-  /** Ordered stack (topological), for human readers. */
+  /** Ordered stack, top-down (each PR depends on everything above it). */
   stack: PRKey[];
+  /** Optional grouping of `stack`, written as `[a -> b] -> c`. Its flattened order must equal `stack`. */
+  layout?: StackSpec;
 }
 
 function url(k: PRKey): string {
@@ -36,9 +46,12 @@ function url(k: PRKey): string {
 
 export function renderManagedBlock(c: ManagedBlockContent): string {
   if (!/^[A-Za-z0-9_-]+$/.test(c.chainId)) throw new Error("Invalid chain id");
-  const lines = [`<!-- nonlinear:chain:start v${BLOCK_VERSION} id=${c.chainId} -->`];
+  const lines = [`<!-- nonlinear:chain:start v${BLOCK_VERSION} id=${c.chainId} -->`, MANAGED_NOTE];
   for (const d of c.dependsOn) lines.push(`Depends-On: ${url(d)}`);
-  if (c.stack.length > 1) lines.push(`PR-Stack: ${c.stack.map(url).join(" -> ")}`);
+  if (c.stack.length > 1) {
+    const grouped = c.layout && hasGroups(c.layout) && flattenSpec(c.layout).join() === c.stack.join();
+    lines.push(`PR-Stack: ${grouped ? renderStackSpec(c.layout!, url) : c.stack.map(url).join(" -> ")}`);
+  }
   lines.push("<!-- nonlinear:chain:end -->");
   return lines.join("\n");
 }
@@ -59,14 +72,45 @@ export function findManagedBlock(body: string, chainId: string): BlockLocation |
   return { start: s.index, end, text: body.slice(s.index, end) };
 }
 
-/** Insert or replace our block, appended at the end of the description. */
+/** Every one of our blocks in a description, whatever its id, in order. */
+export function findAllManagedBlocks(body: string): (BlockLocation & { id: string })[] {
+  const out: (BlockLocation & { id: string })[] = [];
+  for (const s of body.matchAll(ANY_START_RE)) {
+    if (out.length && s.index! < out[out.length - 1]!.end) continue; // start marker inside a previous block
+    const e = END_RE.exec(body.slice(s.index!));
+    if (!e) continue;
+    const end = s.index! + e.index + e[0].length;
+    out.push({ id: s[1]!, start: s.index!, end, text: body.slice(s.index!, end) });
+  }
+  return out;
+}
+
+function cut(body: string, start: number, end: number): string {
+  const before = body.slice(0, start).replace(/\s+$/, "");
+  const after = body.slice(end).replace(/^\s+/, "");
+  if (!before) return after;
+  return after ? `${before}\n\n${after}` : `${before}\n`;
+}
+
+/**
+ * Insert or replace our block (appended at the end when there is none). Exactly
+ * one block of ours remains: the one with the same id, else the first, is
+ * replaced in place and any others are removed.
+ */
 export function upsertManagedBlock(body: string | null | undefined, c: ManagedBlockContent): string {
   const b = body ?? "";
   const block = renderManagedBlock(c);
-  const loc = findManagedBlock(b, c.chainId);
-  if (loc) return b.slice(0, loc.start) + block + b.slice(loc.end);
-  const trimmed = b.replace(/\s+$/, "");
-  return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+  const blocks = findAllManagedBlocks(b);
+  if (!blocks.length) {
+    const trimmed = b.replace(/\s+$/, "");
+    return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+  }
+  const keep = blocks.find((x) => x.id === c.chainId) ?? blocks[0]!;
+  let out = b;
+  for (const x of [...blocks].reverse()) {
+    out = x === keep ? out.slice(0, x.start) + block + out.slice(x.end) : cut(out, x.start, x.end);
+  }
+  return out;
 }
 
 export function removeManagedBlock(body: string, chainId: string): string {
@@ -92,8 +136,10 @@ export type RebaseOutcome =
 export function rebaseManagedUpdate(base: string, remote: string, desired: ManagedBlockContent): RebaseOutcome {
   const next = upsertManagedBlock(remote, desired);
   if (base === remote) return { kind: "unchanged-remote", body: next };
-  const baseBlock = findManagedBlock(base, desired.chainId)?.text ?? null;
-  const remoteBlock = findManagedBlock(remote, desired.chainId)?.text ?? null;
+  // All of our blocks count: someone editing any of them on GitHub is a conflict.
+  const ours = (body: string) => findAllManagedBlocks(body).map((x) => x.text).join("\n\n") || null;
+  const baseBlock = ours(base);
+  const remoteBlock = ours(remote);
   if (normalize(baseBlock) !== normalize(remoteBlock)) {
     return {
       kind: "conflict",

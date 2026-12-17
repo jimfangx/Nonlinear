@@ -92,7 +92,7 @@ Bring your own API key, or use a local **Claude Code** or **Codex CLI** install.
 ## Install
 
 ### Desktop app (macOS, Linux, Windows)
-Download the latest build (currently **0.1.19**) from [Releases](https://github.com/jimfangx/Nonlinear/releases):
+Download the latest build (currently **0.1.20**) from [Releases](https://github.com/jimfangx/Nonlinear/releases):
 
 - **macOS** (Apple Silicon): the `.dmg`; drag **Nonlinear** into Applications.
 - **Linux**: the `.AppImage`, `.deb` or `.rpm`.
@@ -195,7 +195,7 @@ To sign in with real GitHub accounts locally instead, create a separate OAuth Ap
 
 ### Building installers
 
-Pushing a version tag (e.g. `0.1.19`) runs `.github/workflows/release.yml`, which builds macOS, Linux and Windows installers and attaches them to the GitHub release. To build the macOS installer locally:
+Pushing a version tag (e.g. `0.1.20`) runs `.github/workflows/release.yml`, which builds macOS, Linux and Windows installers and attaches them to the GitHub release. To build the macOS installer locally:
 
 ```sh
 npm ci

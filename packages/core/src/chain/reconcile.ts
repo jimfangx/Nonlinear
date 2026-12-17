@@ -102,7 +102,7 @@ function strip(e: ParsedEdge): Omit<DependencyEdge, "sync"> {
 export type ChainMutation =
   | { kind: "add-prerequisite"; pr: PRKey; prerequisite: PRKey }
   | { kind: "remove-edge"; from: PRKey; to: PRKey }
-  | { kind: "reorder"; order: PRKey[] }
+  | { kind: "reorder"; order: PRKey[]; layout?: import("./stackTree").StackSpec; /** PR just added as a prerequisite, highlighted while editing */ added?: PRKey; /** the PR it was added to */ addedTo?: PRKey }
   | { kind: "create"; members: PRKey[] }
   | { kind: "split"; at: PRKey; members: PRKey[] };
 

@@ -65,6 +65,8 @@ export interface ChainRecord {
   label: string;
   members: string[]; // PR keys, display order hint
   createdAt: number;
+  /** Saved stack grouping/order (top-down = merge order), nested arrays of PR keys. */
+  layout?: import("@nonlinear/core").StackSpec;
 }
 
 export interface DraftComment {

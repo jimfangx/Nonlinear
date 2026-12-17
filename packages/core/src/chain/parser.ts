@@ -12,6 +12,7 @@
  * Convention for Chain/PR Stack: leftmost is prerequisite, rightmost is downstream.
  */
 import { parsePRRef, prKey, type PRKey, type PRRef, type RepoRef } from "../ids";
+import type { StackSpec } from "./stackTree";
 
 export type EdgeSource = "depends-on" | "stack" | "chain" | "managed-block" | "inferred" | "local";
 
@@ -37,7 +38,7 @@ export interface ParseResult {
   edges: ParsedEdge[];
   warnings: ParseWarning[];
   /** Ordered stacks as declared, preserving original order. */
-  stacks: { members: PRKey[]; source: "stack" | "chain"; line: number; rawText: string }[];
+  stacks: { members: PRKey[]; source: "stack" | "chain"; line: number; rawText: string; managed: boolean; tree: StackSpec }[];
   /** IDs of managed blocks found (if any). */
   managedBlockIds: string[];
 }
@@ -138,7 +139,9 @@ export function parseDependencies(body: string | null | undefined, self: PRRef):
         result.warnings.push({ line: lineNo, message: `${source} declaration with fewer than 2 PRs`, rawText: rawLine });
         return;
       }
-      result.stacks.push({ members: keys, source, line: lineNo, rawText: rawLine });
+      const tree = parseStackTree(payload, self);
+      if (!tree) result.warnings.push({ line: lineNo, message: "Unbalanced [ ] groups in stack; groups ignored", rawText: rawLine });
+      result.stacks.push({ members: keys, source, line: lineNo, rawText: rawLine, managed: inManaged, tree: tree ?? keys });
       for (let i = 0; i + 1 < keys.length; i++) {
         result.edges.push({
           from: keys[i]!,
@@ -156,8 +159,42 @@ export function parseDependencies(body: string | null | undefined, self: PRRef):
   });
 
   if (inManaged) result.warnings.push({ line: lines.length, message: "Unterminated managed chain block", rawText: "" });
+  if (result.managedBlockIds.length > 1) {
+    result.warnings.push({ line: 1, message: `${result.managedBlockIds.length} Nonlinear chain blocks in this description; the next save merges them into one`, rawText: "" });
+  }
   result.edges = dedupeEdges(result.edges);
   return result;
+}
+
+/**
+ * Group structure of a stack payload: `[a -> b] -> [c -> d] -> e` → [[a, b], [c, d], e].
+ * Returns null when brackets don't balance.
+ */
+function parseStackTree(payload: string, self: PRRef): StackSpec | null {
+  const cleaned = payload.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, " $2 ").replace(/[`*_]/g, " ");
+  const root: StackSpec = [];
+  const path: StackSpec[] = [root];
+  const seen = new Set<PRKey>();
+  const re = new RegExp(`\\[|\\]|${TOKEN.source}`, "g");
+  for (const m of cleaned.matchAll(re)) {
+    const top = path[path.length - 1]!;
+    if (m[0] === "[") {
+      const g: StackSpec = [];
+      top.push(g);
+      path.push(g);
+    } else if (m[0] === "]") {
+      if (path.length === 1) return null;
+      path.pop();
+    } else {
+      const r = parsePRRef(m[0].replace(/[.,;:]+$/, ""), self);
+      if (!r) continue;
+      const k = prKey(r);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      top.push(k);
+    }
+  }
+  return path.length === 1 ? root : null;
 }
 
 function dedupe<T>(xs: T[]): T[] {

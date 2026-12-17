@@ -45,6 +45,7 @@ describe("dependency parser", () => {
   it("reads managed blocks (new and legacy markers)", () => {
     const r = parseDependencies(`x\n<!-- nonlinear:chain:start v1 id=chain_01 -->\nDepends-On: ${boom}\n<!-- nonlinear:chain:end -->\n<!-- maintainer-workbench:chain:start v1 id=old -->\n<!-- maintainer-workbench:chain:end -->`, cy);
     expect(r.managedBlockIds).toEqual(["chain_01", "old"]);
+    expect(r.warnings.some((w) => /2 Nonlinear chain blocks/.test(w.message))).toBe(true);
     expect(r.edges[0]!.source).toBe("managed-block");
   });
   it("offers inferred candidates without declaring them", () => {
@@ -95,8 +96,11 @@ describe("managed block", () => {
     const twice = upsertManagedBlock(once + "\nTrailing", { ...content, dependsOn: [] });
     expect(twice).toContain("Trailing");
     expect(twice.match(/chain:start/g)).toHaveLength(1);
+    // A PR is in one chain: writing under another id replaces our block rather than adding a second.
     const other = upsertManagedBlock(twice, { ...content, chainId: "chain_02" });
-    expect(other.match(/chain:start/g)).toHaveLength(2);
+    expect(other.match(/chain:start/g)).toHaveLength(1);
+    expect(other).toContain("id=chain_02");
+    expect(other).toContain("Trailing");
     expect(findManagedBlock(removeManagedBlock(other, "chain_02"), "chain_02")).toBeNull();
   });
   it("rebases onto remote text edits, conflicts on block edits", () => {

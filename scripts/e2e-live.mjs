@@ -32,7 +32,7 @@ await page.getByRole("button", { name: /Refresh/ }).click();
 await page.getByText("Bump BOOM for iteration 95").first().waitFor({ timeout: 30000 });
 await page.getByRole("tab", { name: /All open/ }).click();
 await page.locator(".list-row", { hasText: `${P}#${BUMP}` }).click();
-await page.getByText(/[23] PRs · linear stack/).waitFor({ timeout: 20000 });
+await page.getByText(/Chain · [23] PRs/).waitFor({ timeout: 20000 });
 check("live: Depends-On chain detected across repos", true);
 
 // 1) managed chain block on writable PR #2

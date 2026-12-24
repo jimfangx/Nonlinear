@@ -207,7 +207,10 @@ function InboxView({ view, onEdit, requested }: { view: RepositoryView; onEdit: 
       group.prs.push(pr);
       groups.set(key, group);
     }
-    return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
+    // Groups keep the list's order (a Map iterates in insertion order), so the group with the
+    // newest PR comes first; catch-all groups go last.
+    const catchAll = new Set(["chain:unlinked", "release:"]);
+    return [...groups.values()].sort((a, b) => Number(catchAll.has(a.key)) - Number(catchAll.has(b.key)));
   }, [list, view.groupBy, cards, graph, releases]);
 
   const refreshing = useRef(false);
